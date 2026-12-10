@@ -67,9 +67,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 fontSize = 11.sp,
                 style = timeStyle,
             )
-            if (showSeekPreview) {
-                Text(videoTime(position), color = Color.White, fontSize = 11.sp, style = timeStyle)
-            }
+            Text(videoTime(state.position), color = Color.White, fontSize = 11.sp, style = timeStyle)
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             val trackInset = 7.dp.coerceAtMost(maxWidth / 2)
@@ -198,11 +196,6 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 }
             }
         }
-        Text(
-            videoTime(state.duration),
-            modifier = if (showSeekPreview) Modifier else Modifier.alpha(0f).clearAndSetSemantics { },
-            color = Color.White,
-            fontSize = 11.sp,
-        )
+        Text(videoTime(state.duration), color = Color.White, fontSize = 11.sp)
     }
 }
