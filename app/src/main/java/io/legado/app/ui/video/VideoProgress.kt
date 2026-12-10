@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -39,6 +40,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
     val preview by VideoPlaybackBridge.framePreviewState.collectAsState()
     val framePreviewEnabled by VideoPlay.framePreviewEnabledFlow.collectAsState()
     var seeking by remember(state.mediaRevision) { mutableStateOf<Long?>(null) }
+    var showSeekPreview by remember(state.mediaRevision) { mutableStateOf(false) }
     val latestState by rememberUpdatedState(state)
     val touch by rememberUpdatedState(onTouch)
     val scrubbing by rememberUpdatedState(onScrubbing)
@@ -65,7 +67,9 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 fontSize = 11.sp,
                 style = timeStyle,
             )
-            Text(videoTime(position), color = Color.White, fontSize = 11.sp, style = timeStyle)
+            if (showSeekPreview) {
+                Text(videoTime(position), color = Color.White, fontSize = 11.sp, style = timeStyle)
+            }
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             val trackInset = 7.dp.coerceAtMost(maxWidth / 2)
@@ -96,27 +100,50 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                 return ((if (rtl) 1f - fraction else fraction) * duration).toLong()
                             }
 
-                            val first = target(down.position.x)
+                            fun track(change: PointerInputChange): Boolean {
+                                if (change.isConsumed) return false
+                                val next = target(change.position.x)
+                                if (change.changedToUp()) {
+                                    change.consume()
+                                    VideoPlaybackBridge.finishFrameScrub(revision, next)
+                                    return false
+                                }
+                                if (!change.pressed) return false
+                                change.consume()
+                                seeking = next
+                                if (showSeekPreview && framePreviewEnabled) {
+                                    VideoPlaybackBridge.updateFramePreview(revision, next)
+                                }
+                                return true
+                            }
+
                             scrubbing(true)
                             touch()
-                            seeking = first
+                            seeking = target(down.position.x)
                             try {
-                                if (framePreviewEnabled) VideoPlaybackBridge.beginFramePreview(revision, first)
+                                val movedBeforeLongPress = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                    var moved = false
+                                    while (!moved) {
+                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                            ?: return@withTimeoutOrNull false
+                                        if (!track(change)) return@withTimeoutOrNull false
+                                        moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                                    }
+                                    true
+                                }
+                                if (movedBeforeLongPress == false) return@awaitEachGesture
+                                if (movedBeforeLongPress == null) {
+                                    showSeekPreview = true
+                                    if (framePreviewEnabled) {
+                                        VideoPlaybackBridge.beginFramePreview(revision, checkNotNull(seeking))
+                                    }
+                                }
                                 while (true) {
                                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                    if (change.isConsumed) break
-                                    val next = target(change.position.x)
-                                    if (change.changedToUp()) {
-                                        change.consume()
-                                        VideoPlaybackBridge.finishFrameScrub(revision, next)
-                                        break
-                                    }
-                                    if (!change.pressed) break
-                                    change.consume()
-                                    seeking = next
-                                    if (framePreviewEnabled) VideoPlaybackBridge.updateFramePreview(revision, next)
+                                    if (!track(change)) break
                                 }
                             } finally {
+                                showSeekPreview = false
                                 VideoPlaybackBridge.cancelFramePreview(revision)
                                 seeking = null
                                 scrubbing(false)
@@ -138,8 +165,8 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 drawCircle(accent, inset, Offset(thumb, y))
             }
 
-            if (framePreviewEnabled && seeking != null && preview.revision == state.mediaRevision) {
-                val bitmap = preview.bitmap
+            if (showSeekPreview) {
+                val bitmap = preview.bitmap.takeIf { framePreviewEnabled && preview.revision == state.mediaRevision }
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
                 val offset = ((maxWidth - trackInset * 2) * (progress - .5f))
@@ -161,7 +188,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                             Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                         }
                         Text(
-                            if (preview.nearby && bitmap != null) "${videoTime(position)} · 附近画面" else videoTime(position),
+                            if (bitmap != null && preview.nearby) "${videoTime(position)} · 附近画面" else videoTime(position),
                             color = Color.White,
                             fontSize = 11.sp,
                             modifier = Modifier.background(Color.Black.copy(alpha = .7f), RoundedCornerShape(4.dp))
@@ -171,6 +198,11 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 }
             }
         }
-        Text(videoTime(state.duration), color = Color.White, fontSize = 11.sp)
+        Text(
+            videoTime(state.duration),
+            modifier = if (showSeekPreview) Modifier else Modifier.alpha(0f).clearAndSetSemantics { },
+            color = Color.White,
+            fontSize = 11.sp,
+        )
     }
 }

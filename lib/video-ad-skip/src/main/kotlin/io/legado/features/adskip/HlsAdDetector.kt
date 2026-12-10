@@ -82,7 +82,7 @@ object HlsAdDetector {
         // Some stitched VOD playlists expose a pre-roll as a hashed `adXXXX` path
         // followed by an explicit discontinuity, but omit CUE/DATERANGE metadata.
         // Only auto-confirm such a block when both splice boundaries are explicit.
-        val hashedAdBlocks = segments.groupBy { segmentPath(it.uri) }
+        val hashedAdBlocks = segments.groupBy { segmentPath(it.uri).substringBeforeLast('/') }
             .filterKeys(hashedAdPath::containsMatchIn).values
             .mapNotNull { block ->
                 val start = block.first().startMs
