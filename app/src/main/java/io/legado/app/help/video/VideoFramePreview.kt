@@ -38,6 +38,7 @@ internal class VideoFramePreview(
     private val scope: CoroutineScope,
     private val downloadImage: suspend (Request) -> ByteArray? = { VideoStoryboard.download(it) },
     private val decodeImage: (ByteArray, Rect?) -> Bitmap? = { bytes, crop -> VideoStoryboard.decode(bytes, crop) },
+    private val extractRemoteFrame: (String, Map<String, String>, Long) -> Bitmap? = VideoTimelineFrames::remoteFrame,
 ) {
     private val mutableState = MutableStateFlow(VideoFramePreviewState())
     val state = mutableState.asStateFlow()
@@ -188,12 +189,12 @@ internal class VideoFramePreview(
             val hlsFrame = hls?.frameAt(position)
             refine = scope.launch {
                 delay(220)
-                if (state.value.bitmap != null && !state.value.nearby) return@launch
                 val bitmap = withContext(generationWorker) {
                     ensureActive()
                     val frame = current.local?.let { VideoTimelineFrames.fileFrame(it, position) }
                         ?: current.cachedKey?.let { VideoTimelineFrames.cachedFrame(it, position) }
                         ?: hlsFrame?.let { VideoTimelineFrames.diskFrame(it.init, it.segment, position - it.startMs) }
+                        ?: extractRemoteFrame(current.address, current.headers, position)
                         ?: return@withContext null
                     if (!isActive) {
                         frame.recycle()

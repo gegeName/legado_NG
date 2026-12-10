@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import androidx.media3.datasource.DataSpec
 import io.legado.app.help.exoplayer.VideoDiskCache
@@ -12,6 +13,12 @@ import java.io.File
 @SuppressLint("UnsafeOptInUsageError")
 internal object VideoTimelineFrames {
     fun fileFrame(file: File, position: Long): Bitmap? = extract(position) { setDataSource(file.path) }
+
+    fun remoteFrame(address: String, headers: Map<String, String>, position: Long): Bitmap? {
+        val uri = Uri.parse(address)
+        if (uri.scheme !in setOf("http", "https")) return null
+        return extract(position) { setDataSource(address, headers) }
+    }
 
     fun canReadCache(key: String) = VideoDiskCache.completeLength(key) != null
 

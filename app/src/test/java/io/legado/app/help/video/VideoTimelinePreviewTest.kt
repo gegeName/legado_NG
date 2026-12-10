@@ -68,6 +68,36 @@ class VideoTimelinePreviewTest {
     }
 
     @Test
+    fun uncachedRemoteTargetReplacesPreviousNearbyImage() = runBlocking<Unit> {
+        val work = CoroutineScope(coroutineContext + Job())
+        val targetRequested = CompletableDeferred<Long>()
+        val old = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
+        val target = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
+        val preview = VideoFramePreview(work, extractRemoteFrame = { address, headers, position ->
+            assertEquals("https://example.com/uncached.mp4", address)
+            assertEquals("Bearer test", headers["Authorization"])
+            targetRequested.complete(position)
+            target
+        })
+        try {
+            preview.open("https://example.com/uncached.mp4", mapOf("Authorization" to "Bearer test"),
+                90_000, null, null, null)
+            preview.sample(1_500) { old }
+            preview.begin(20, 1_500)
+            preview.move(20, 45_000)
+
+            withTimeout(5_000) {
+                assertEquals(45_000L, targetRequested.await())
+                preview.state.first { it.bitmap === target }
+            }
+            assertSame(target, preview.state.value.bitmap)
+            assertFalse(preview.state.value.nearby)
+        } finally {
+            preview.clear()
+            work.cancel()
+        }
+    }
+    @Test
     fun scrubLoadsUnbufferedSheetAndReusesItAcrossTiles() = runBlocking<Unit> {
         val work = CoroutineScope(coroutineContext + Job())
         val requests = Channel<Request>(Channel.UNLIMITED)
