@@ -59,6 +59,10 @@ internal class Media3VideoEngine {
     private var previewItem: MediaItem? = null
     private var previewData: DataSource.Factory? = null
     private var previewEntity: AdPreviewEntityTag? = null
+    // 供进度条小窗的第二个 player 使用，独立于广告预览逻辑，覆盖所有片源（含外挂音轨）。
+    private var scrubItem: MediaItem? = null
+    private var scrubData: DataSource.Factory? = null
+    private var scrubKey: String? = null
     private var adAudio: PlaybackAdAudio? = null
     private var adSegments: AdPreviewSegments? = null
     private var adSampling = false
@@ -166,6 +170,16 @@ internal class Media3VideoEngine {
         return segments to playlist
     }
 
+    /** 进度条小窗第二个 player 的构建参数。无外挂音轨时可直接复用。 */
+    data class ScrubConfig(val key: String, val item: MediaItem, val factory: DataSource.Factory)
+    fun scrubConfig(): ScrubConfig? {
+        val key = scrubKey ?: return null
+        val item = scrubItem ?: return null
+        val data = scrubData ?: return null
+        return ScrubConfig(key, item, data)
+    }
+    val canSeekScrub get() = canSeek && !isLive && duration > 0
+
     private fun singlePeriodWindow(current: ExoPlayer): Timeline.Window? {
         val timeline = current.currentTimeline
         if (timeline.isEmpty) return null
@@ -219,6 +233,15 @@ internal class Media3VideoEngine {
             .readTimeout(15, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
         val http = OkHttpDataSource.Factory(client).setDefaultRequestProperties(headers.orEmpty())
         val item = NgVideoBridge.mediaItem(url)
+        // 小窗预览数据源：与主播放器同源的 http factory（含鉴权头），本地 file/content 由 DefaultDataSource 兜底。
+        scrubItem = item
+        scrubData = DefaultDataSource.Factory(appCtx, http)
+        scrubKey = buildString {
+            append(url)
+            headers.orEmpty().toSortedMap(String.CASE_INSENSITIVE_ORDER).forEach { (name, value) ->
+                append('|').append(name).append('=').append(value)
+            }
+        }
         previewSupported = request?.audio.isNullOrEmpty()
         if (previewSupported) {
             previewItem = item
@@ -419,6 +442,9 @@ internal class Media3VideoEngine {
         previewItem = null
         previewData = null
         previewEntity = null
+        scrubItem = null
+        scrubData = null
+        scrubKey = null
         val previous = player
         player = null
         preparationNotified = false

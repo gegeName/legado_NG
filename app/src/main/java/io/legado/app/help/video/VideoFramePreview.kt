@@ -30,8 +30,9 @@ internal data class VideoFramePreviewState(
     val revision: Int? = null,
     val bitmap: Bitmap? = null,
     val nearby: Boolean = false,
+    val active: Boolean = revision != null,
 ) {
-    val visible get() = revision != null
+    val visible get() = revision != null && active
 }
 
 internal class VideoFramePreview(
@@ -76,6 +77,10 @@ internal class VideoFramePreview(
 
     private var target: Target? = null
     private var previewPosition = 0L
+    private var scrubActive = false
+    private var refinePosition = 0L
+    private var refineRevision: Int? = null
+    private var refineMedia: Media? = null
     private var sourceIndex: Job? = null
     private var sheetRequest: SheetRequest? = null
     private var refine: Job? = null
@@ -117,6 +122,7 @@ internal class VideoFramePreview(
         cancel()
         generate?.cancel()
         stopPrefetch()
+        scrubActive = true
         moveTo(revision, position)
         val current = media ?: return
         if (current.storyboard == null && current.loadThumbnails != null) {
@@ -131,10 +137,17 @@ internal class VideoFramePreview(
         if (state.value.revision == revision) moveTo(revision, position)
     }
 
+    fun endScrub(revision: Int) {
+        val current = state.value
+        if (current.revision != revision) return
+        scrubActive = false
+        publish(revision, current.bitmap, current.nearby)
+    }
+
     private fun moveTo(revision: Int, position: Long) {
         val current = media
         if (current == null) {
-            mutableState.value = VideoFramePreviewState(revision)
+            publish(revision, null, false)
             return
         }
         previewPosition = position
@@ -144,7 +157,11 @@ internal class VideoFramePreview(
         if (state.value.revision == revision && target == requested) return
         target = requested
         load?.cancel()
-        refine?.cancel()
+        if (refineMedia !== current) {
+            refine?.cancel()
+            refine = null
+            refineMedia = current
+        }
         if (sheetRequest?.image != source?.image) stopSheetRequest()
 
         val primary = listOfNotNull(Image(fine, false), source?.let { Image(it.slot, false) })
@@ -154,12 +171,11 @@ internal class VideoFramePreview(
         val cached = candidates.getOrNull(memoryIndex)
         val previous = state.value.takeIf { it.revision == revision && it.bitmap != null }
         val cachedBitmap = cached?.let { cache[it.slot] }
-        mutableState.value = VideoFramePreviewState(
-            revision,
-            cachedBitmap ?: previous?.bitmap,
-            cached?.nearby ?: (previous != null),
-        )
-        if (memoryIndex == 0) return
+        publish(revision, cachedBitmap ?: previous?.bitmap, cached?.nearby ?: (previous != null))
+        if (memoryIndex == 0) {
+            refine?.cancel()
+            return
+        }
         load = scope.launch {
             val better = withContext(imageReader) {
                 val diskCandidates = if (memoryIndex < 0) candidates else candidates.take(memoryIndex)
@@ -174,7 +190,7 @@ internal class VideoFramePreview(
             if (better != null) {
                 val (image, bitmap) = better
                 cache.put(image.slot, bitmap)
-                mutableState.value = VideoFramePreviewState(revision, bitmap, image.nearby)
+                publish(revision, bitmap, image.nearby)
             }
             if (source == null || better?.first?.nearby == false || cached?.nearby == false) return@launch
             val storyboard = current.storyboard ?: return@launch
@@ -182,34 +198,61 @@ internal class VideoFramePreview(
             val bitmap = withContext(imageReader) { decodeImage(bytes, source.crop) } ?: return@launch
             if (!isCurrent(current, revision, requested)) return@launch
             cache.put(source.slot, bitmap)
-            mutableState.value = VideoFramePreviewState(revision, bitmap)
+            publish(revision, bitmap, false)
             withContext(imageReader) { VideoTimelineImages.write(current.key, source.slot, bitmap) }
         }
         if (cached?.nearby != false) {
-            val hlsFrame = hls?.frameAt(position)
-            refine = scope.launch {
-                delay(220)
-                val bitmap = withContext(generationWorker) {
-                    ensureActive()
-                    val frame = current.local?.let { VideoTimelineFrames.fileFrame(it, position) }
-                        ?: current.cachedKey?.let { VideoTimelineFrames.cachedFrame(it, position) }
-                        ?: hlsFrame?.let { VideoTimelineFrames.diskFrame(it.init, it.segment, position - it.startMs) }
-                        ?: extractRemoteFrame(current.address, current.headers, position)
-                        ?: return@withContext null
-                    if (!isActive) {
-                        frame.recycle()
-                        ensureActive()
+            refinePosition = position
+            refineRevision = revision
+            if (refine?.isActive != true) {
+                refine = scope.launch {
+                    var failures = 0
+                    refineLoop@ while (isActive) {
+                        delay(if (failures == 0) REFINE_SETTLE_MS else REFINE_RETRY_MS)
+                        val targetPosition = refinePosition
+                        val targetRevision = refineRevision ?: break@refineLoop
+                        if (media !== current || state.value.revision != targetRevision) break@refineLoop
+                        val frameHls = hls?.frameAt(targetPosition)
+                        val bitmap = withContext(generationWorker) {
+                            ensureActive()
+                            val frame = current.local?.let { VideoTimelineFrames.fileFrame(it, targetPosition) }
+                                ?: current.cachedKey?.let { VideoTimelineFrames.cachedFrame(it, targetPosition) }
+                                ?: frameHls?.let {
+                                    VideoTimelineFrames.diskFrame(it.init, it.segment, targetPosition - it.startMs)
+                                }
+                                ?: extractRemoteFrame(current.address, current.headers, targetPosition)
+                                ?: return@withContext null
+                            if (!isActive) {
+                                frame.recycle()
+                                ensureActive()
+                            }
+                            VideoTimelineImages.write(current.key, fineSlot(targetPosition), frame)
+                            frame
+                        }
+                        if (bitmap == null) {
+                            failures++
+                            if (failures >= 3) break@refineLoop
+                            continue@refineLoop
+                        }
+                        failures = 0
+                        if (!isActive || media !== current || state.value.revision != targetRevision) {
+                            bitmap.recycle()
+                            break@refineLoop
+                        }
+                        cache.put(fineSlot(targetPosition), bitmap)
+                        if (refinePosition == targetPosition || state.value.nearby) {
+                            load?.cancel()
+                            publish(targetRevision, bitmap, false)
+                        }
+                        if (refinePosition == targetPosition) break@refineLoop
                     }
-                    VideoTimelineImages.write(current.key, fine, frame)
-                    frame
-                } ?: return@launch
-                if (media === current && state.value.revision == revision && target == requested) {
-                    load?.cancel()
-                    cache.put(fine, bitmap)
-                    mutableState.value = VideoFramePreviewState(revision, bitmap)
                 }
             }
         }
+    }
+
+    private fun publish(revision: Int, bitmap: Bitmap?, nearby: Boolean) {
+        mutableState.value = VideoFramePreviewState(revision, bitmap, nearby, scrubActive)
     }
 
     private fun isCurrent(current: Media, revision: Int, requested: Target) =
@@ -417,6 +460,10 @@ internal class VideoFramePreview(
         load?.cancel()
         load = null
         refine?.cancel()
+        refine = null
+        refineMedia = null
+        refineRevision = null
+        scrubActive = false
         sourceIndex?.cancel()
         sourceIndex = null
         stopSheetRequest()
@@ -437,6 +484,8 @@ internal class VideoFramePreview(
     private companion object {
         const val FINE_MS = 3_000L
         const val MAX_NEARBY_MS = 15_000L
+        const val REFINE_SETTLE_MS = 140L
+        const val REFINE_RETRY_MS = 600L
         val storyboardHeaders = setOf("authorization", "cookie", "origin", "referer", "user-agent")
     }
 

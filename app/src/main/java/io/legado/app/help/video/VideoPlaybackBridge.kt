@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import io.legado.app.constant.AppLog
 import io.legado.app.help.config.AppConfig
@@ -123,6 +124,13 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var ticker: Job? = null
     private val framePreview = VideoFramePreview(scope)
     internal val framePreviewState = framePreview.state
+    private val scrubPlayer = ScrubPreviewPlayer()
+    private var scrubRevision: Int? = null
+    private val mutableScrubReady = MutableStateFlow(false)
+    val scrubPreviewReady = mutableScrubReady.asStateFlow()
+    init {
+        scrubPlayer.onReadyChanged = { ready -> mutableScrubReady.value = ready }
+    }
     private var cacheFillJob: Job? = null
     private var cacheFillTransfer: VideoDiskCache.FillTransfer? = null
     private var cacheFillNextAt = 0L
@@ -205,18 +213,44 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     internal fun beginFramePreview(revision: Int, position: Long) {
         val current = state.value
         if (current.mediaRevision != revision || !current.prepared || current.resolvingEpisode ||
-            current.error != null || current.duration <= 0 || manager.isLive || !manager.canSeek
+            current.error != null || current.duration <= 0 || !manager.canSeek
         ) return
         interruptBackgroundVideo()
         frameAdScanner.reset()
-        framePreview.begin(revision, position.coerceIn(0, current.duration - 1))
+        val target = position.coerceIn(0, current.duration - 1)
+        // 第二个 player 独立渲染小窗实时帧；缩略图体系继续作为降级占位。
+        manager.scrubConfig()?.let { config ->
+            scrubPlayer.configure(revision, config.key, config.item, config.factory)
+            scrubPlayer.seekParameters(SeekParameters.EXACT)
+            scrubRevision = revision
+            scrubPlayer.seekTo(target)
+            // configure 复用 player 时（同 revision/key）不会重新触发 STATE_READY 回调，
+            // 而上次松手 endFrameScrub 已把 ready 置 false。这里主动同步真实状态，
+            // 否则第二次起长按小窗高度为 0、表现为“不显示”。
+            mutableScrubReady.value = scrubPlayer.ready
+        }
+        framePreview.begin(revision, target)
     }
 
     internal fun updateFramePreview(revision: Int, position: Long) {
         val current = state.value
         if (current.mediaRevision != revision || current.duration <= 0) return
-        framePreview.move(revision, position.coerceIn(0, current.duration - 1))
+        val target = position.coerceIn(0, current.duration - 1)
+        if (scrubRevision == revision) scrubPlayer.seekTo(target)
+        framePreview.move(revision, target)
     }
+
+    /** UI 的 TextureView 就绪/销毁时把 Surface 交给第二个 player。 */
+    internal fun attachScrubSurface(surface: Surface?, revision: Int) {
+        if (surface == null) {
+            scrubPlayer.detachSurface()
+            return
+        }
+        if (state.value.mediaRevision != revision) return
+        scrubPlayer.setSurface(surface)
+    }
+
+    internal fun releaseScrubPreview() = scrubPlayer.release()
 
     internal fun finishFrameScrub(revision: Int, position: Long) {
         val current = state.value
@@ -227,11 +261,22 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             return
         }
         val target = position.coerceIn(0, current.duration)
-        cancelFramePreview(revision)
+        endFrameScrub(revision)
         seekTo(target, exact = !manager.isLive)
     }
 
-    internal fun cancelFramePreview(revision: Int? = null) = framePreview.cancel(revision)
+    internal fun endFrameScrub(revision: Int) {
+        framePreview.endScrub(revision)
+        scrubPlayer.detachSurface()
+        mutableScrubReady.value = false
+    }
+
+    internal fun cancelFramePreview(revision: Int? = null) {
+        framePreview.cancel(revision)
+        scrubPlayer.release()
+        scrubRevision = null
+        mutableScrubReady.value = false
+    }
 
     fun resize(owner: Any, surface: Surface, width: Int, height: Int) {
         if (lease.owner !== owner || lease.output !== surface) return
@@ -383,6 +428,14 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         hasPlaybackPosition = true
         if (VideoPlay.framePreviewEnabled && manager.canSeek && !manager.isLive && manager.duration > 0) {
             openFramePreview(manager.duration)
+            // 预热第二个预览 player：视频就绪后就异步 prepare，用户长按时通常已完成，
+            // 避免首次长按因 prepare 未完成而 scrubReady=false、小窗出不来。
+            val revision = state.value.mediaRevision
+            manager.scrubConfig()?.let { config ->
+                scrubPlayer.configure(revision, config.key, config.item, config.factory)
+                scrubPlayer.seekParameters(SeekParameters.EXACT)
+                scrubRevision = revision
+            }
         }
         onVideoSizeChanged(state.value.rotation)
         mutableState.update { it.copy(preparing = false, prepared = true, playing = playWhenReady, ended = false,

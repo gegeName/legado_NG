@@ -31,6 +31,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
 import io.legado.app.help.video.VideoPlaybackBridge
 import io.legado.app.help.video.VideoPlaybackState
 import io.legado.app.model.VideoPlay
@@ -142,7 +146,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                 }
                             } finally {
                                 showSeekPreview = false
-                                VideoPlaybackBridge.cancelFramePreview(revision)
+                                VideoPlaybackBridge.endFrameScrub(revision)
                                 seeking = null
                                 scrubbing(false)
                                 touch()
@@ -165,6 +169,12 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
 
             if (showSeekPreview) {
                 val bitmap = preview.bitmap.takeIf { framePreviewEnabled && preview.revision == state.mediaRevision }
+                val scrubReady by VideoPlaybackBridge.scrubPreviewReady.collectAsState()
+                // 只要处于预览拖动且功能开启，就给小窗固定高度。第二个 player 异步 prepare
+                // 期间 scrubReady=false、普通网络源又没有缩略图(bitmap=null)，若按“有画面才给
+                // 高度”处理会导致长按后小窗高度为 0 看起来没显示，等滑动一会儿 player 就绪
+                // 才冒出来。改为先显示黑框+时间占位，画面就绪后自动填入，视觉上稳定出现。
+                val showFrameBox = framePreviewEnabled
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
                 val offset = ((maxWidth - trackInset * 2) * (progress - .5f))
@@ -174,19 +184,39 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                         Modifier.offset(x = offset, y = (-36).dp)
                             .wrapContentSize(Alignment.BottomCenter, unbounded = true)
                             .width(previewWidth)
-                            .then(if (bitmap == null) Modifier else Modifier.height(
+                            .then(if (!showFrameBox) Modifier else Modifier.height(
                                 (previewWidth / state.aspect.coerceIn(9f / 16f, 16f / 9f)).coerceAtMost(96.dp),
                             ))
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.Black),
                         contentAlignment = Alignment.BottomCenter,
                     ) {
-                        if (bitmap != null) {
+                        if (scrubReady && framePreviewEnabled) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    TextureView(ctx).apply {
+                                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                            override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) {
+                                                VideoPlaybackBridge.attachScrubSurface(Surface(s), state.mediaRevision)
+                                            }
+                                            override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) = Unit
+                                            override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
+                                                VideoPlaybackBridge.attachScrubSurface(null, state.mediaRevision)
+                                                s.release()
+                                                return true
+                                            }
+                                            override fun onSurfaceTextureUpdated(s: SurfaceTexture) = Unit
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else if (bitmap != null) {
                             val image = remember(bitmap) { bitmap.asImageBitmap() }
                             Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                         }
                         Text(
-                            if (bitmap != null && preview.nearby) "${videoTime(position)} · 附近画面" else videoTime(position),
+                            if (!scrubReady && bitmap != null && preview.nearby) "${videoTime(position)} · 附近画面" else videoTime(position),
                             color = Color.White,
                             fontSize = 11.sp,
                             modifier = Modifier.background(Color.Black.copy(alpha = .7f), RoundedCornerShape(4.dp))
