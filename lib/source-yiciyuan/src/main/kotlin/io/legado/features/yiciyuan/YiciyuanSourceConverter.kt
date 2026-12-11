@@ -688,7 +688,6 @@ object YiciyuanSourceConverter {
             content = appendContentHeaders(content, contentHeaders)
 
             val rawWebJs = readRule("ruleBookContentWeb", "ruleBookContentWebJs", "webJs")
-                ?: if (bookSourceType == 2 || rawChapterContent?.startsWith(":") == true || rawChapterContent?.startsWith("$") == true) "document.documentElement.outerHTML" else null
 
             val rawNextContent = readRule("ruleContentUrlNext", "ruleBookContentUrlNext")
 
