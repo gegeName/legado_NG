@@ -50,7 +50,16 @@ fun VideoFloatingContent(owner: Any, onClose: () -> Unit, onOpen: () -> Unit,
             if (!state.preparing && !state.buffering && state.error == null) VideoIcon(if (state.playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_24dp,
                 if (state.playing) "暂停" else if (state.ended) "重播" else "播放", { VideoPlaybackBridge.toggle() }, Modifier.align(Alignment.Center))
         }
-        if (state.canUndoAdSkip || state.canSkipSuspectedAd) Text(
+        if (state.adSkipPending) Row(
+            Modifier.align(Alignment.TopCenter).padding(top = 40.dp)
+                .background(Color.Black.copy(alpha = .72f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CircularProgressIndicator(Modifier.size(12.dp), color = Color.White, strokeWidth = 2.dp)
+            Text("正在定位广告结尾…", color = Color.White)
+        } else if (state.canUndoAdSkip || state.canSkipSuspectedAd) Text(
             if (state.canUndoAdSkip) "已跳过广告 · 撤销" else "跳过疑似广告", Modifier.align(Alignment.TopCenter)
             .padding(top = 40.dp).background(Color.Black.copy(alpha = .72f), RoundedCornerShape(8.dp))
             .clickable {

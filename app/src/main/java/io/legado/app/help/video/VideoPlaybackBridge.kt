@@ -17,9 +17,11 @@ import io.legado.app.help.config.AppConfig
 import io.legado.app.help.exoplayer.VideoDiskCache
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.model.VideoPlay
+import io.legado.app.utils.MD5Utils
 import io.legado.app.integration.video.NgVideoBridge
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.features.adapter.VideoFeatures
+import io.legado.features.adskip.AdDetectionParams
 import io.legado.features.adskip.AdSegment
 import io.legado.features.adskip.AdSkipTimeline
 import io.legado.features.adskip.ContentAdDetector
@@ -63,8 +65,12 @@ data class VideoPlaybackState(
     val showLoading: Boolean = false,
     val canUndoAdSkip: Boolean = false,
     val canSkipSuspectedAd: Boolean = false,
+    /** 用户已点击跳过，正在后台定位广告真实终点，此时按钮变为不可点的进度提示。 */
+    val adSkipPending: Boolean = false,
     val detectAds: Boolean = true,
     val previewAds: Boolean = true,
+    /** 广告检测灵敏度档位：0=保守 1=标准 2=激进。 */
+    val adSensitivity: Int = 1,
     val manualAdCount: Int = 0,
     val adMarkStart: Long? = null,
 ) {
@@ -76,7 +82,9 @@ data class VideoPlaybackState(
 /** A single media session shared by the activity and the overlay, independent of composition. */
 object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val mutableState = MutableStateFlow(VideoPlaybackState(detectAds = detectionEnabled, previewAds = previewEnabled))
+    private val mutableState = MutableStateFlow(VideoPlaybackState(
+        detectAds = detectionEnabled, previewAds = previewEnabled, adSensitivity = sensitivityLevel,
+    ))
     val state = mutableState.asStateFlow()
     private val mutableOwner = MutableStateFlow<Any?>(null)
     val owner = mutableOwner.asStateFlow()
@@ -148,6 +156,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val adPreferences get() = appCtx.getSharedPreferences("video_ad_skip", Context.MODE_PRIVATE)
     private val detectionEnabled get() = adPreferences.getBoolean("detect_hls", true)
     private val previewEnabled get() = adPreferences.getBoolean("preview_content", true)
+    private val sensitivityLevel get() = adPreferences.getInt("sensitivity", 1).coerceIn(0, 2)
     private var adPerformance: VideoAdPerformance? = null
     private val adPreview = VideoAdPreview { adPerformance }
     private val adTemplates by lazy { AdAudioTemplates(adPreferences) }
@@ -184,7 +193,13 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val skippedSuspicions = mutableSetOf<AdSegment>()
     private var suspectedAd: AdSegment? = null
     private var frameAds = emptyList<AdSegment>()
-    private val frameAdScanner = VideoFrameAdScanner()
+    private var copySuspicions = emptyList<AdSegment>()
+    private var copyBoundaryJob: Job? = null
+    private var copyAdEnd: Long? = null
+    private var pendingCopySkip = false
+    private val frameAdScanner = VideoFrameAdScanner().also {
+        it.configure(AdDetectionParams.forLevel(sensitivityLevel))
+    }
     private var captureThumbnail: (() -> Bitmap?)? = null
     private var captureAdFrame: ((Int) -> Bitmap?)? = null
     private var adFrameVisible: (() -> Boolean)? = null
@@ -697,6 +712,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         contentSkipUndone = false
         clearAdSkipNotice()
         frameAdScanner.reset()
+        resetCopyAd()
         manualAds = emptyList()
         frameAds = emptyList()
         hlsAdJob?.cancel()
@@ -722,7 +738,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     override fun onTimelineChanged() {
         validateAdPreviewIdentity()
         val session = manager.adSession
-        val snapshot = if (state.value.detectAds && !url.isNullOrBlank()) manager.hlsAdPlaylist() else null
+        // HLS 检测与播放状态解耦：缓冲、拖动预览、暂停时仍能刷新标记结果。
+        val snapshot = if (canScanHls()) manager.hlsAdPlaylist() else null
         if (session === hlsAdSession && snapshot === hlsAdPlaylist) return
         hlsAdJob?.cancel()
         if (session !== hlsAdSession) {
@@ -762,6 +779,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             clearPlaybackSamples()
             clearAdPreview()
             frameAdScanner.reset()
+            resetCopyAd()
             frameAds = emptyList()
             rebuildAdTimeline()
         }
@@ -777,6 +795,14 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             clearPlaybackSamples()
             clearAdPreview()
         }
+    }
+
+    /** 切换检测灵敏度：0=保守 1=标准 2=激进。即时作用于倒计时采样与配对。 */
+    fun setAdSensitivity(level: Int) {
+        val normalized = level.coerceIn(0, 2)
+        adPreferences.edit().putInt("sensitivity", normalized).apply()
+        frameAdScanner.configure(AdDetectionParams.forLevel(normalized))
+        mutableState.update { it.copy(adSensitivity = normalized) }
     }
 
     fun clearLearnedAds() {
@@ -819,7 +845,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val now = SystemClock.elapsedRealtime()
         if (now < playbackMatchAt) return
         playbackMatchAt = now + 2_000
-        val templates = if (contentSkipUndone) emptyList() else adTemplates.read()
+        val templates = if (contentSkipUndone) emptyList() else adTemplates.read(currentSourceKey)
         val pictures = playbackPictures
         if (templates.isEmpty() && pictures.size < 2) return
         val versionToSkip = if (pictures === analyzedPictures) playbackAudioVersion else -1L
@@ -869,7 +895,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             previewNextAttempt = now + 5_000
             return
         } else requested
-        val templates = adTemplates.read()
+        val templates = adTemplates.read(currentSourceKey)
         val session = manager.adSession
         val picture = !previewAudioOnly
         previewJob = scope.launch {
@@ -911,7 +937,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     private fun inspectOpeningAudio(): Boolean {
         if (openingAudioScanned || contentSkipUndone || SystemClock.elapsedRealtime() < openingAudioRetryAt) return false
-        val templates = adTemplates.read()
+        val templates = adTemplates.read(currentSourceKey)
         if (templates.isEmpty()) return false
         val media = manager.adPreviewMedia() ?: return false
         val longest = templates.maxOf { it.size } * ContentAdDetector.AUDIO_STEP_MS
@@ -962,7 +988,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val scanned = if (media != null && previewIdentity == media.identity) previewAudio else emptyMap()
         val cached = ContentAdDetector.learn(segment, scanned + played)
         if (cached != null) {
-            adTemplates.add(cached)
+            adTemplates.add(cached, currentSourceKey)
             return "$marked，已保存广告声音样本"
         }
         if (media == null) return "$marked。尚未播放完整片段，此片源不支持后台补采"
@@ -1001,7 +1027,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             if (template == null) {
                 AppLog.put("广告音频缺少足够的声音特征，样本未保存", toast = true)
             } else {
-                adTemplates.add(template)
+                adTemplates.add(template, currentSourceKey)
                 AppLog.put("已保存广告声音样本，后续播放可自动匹配", toast = true)
             }
         }
@@ -1010,7 +1036,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     private fun inspectAdFrame() {
         val capture = captureAdFrame ?: return
-        if (!canInspectAdFrame() || adFrameVisible?.invoke() != true) {
+        if (!canCaptureAdFrame() || adFrameVisible?.invoke() != true) {
             frameAdScanner.suspendSampling()
             return
         }
@@ -1020,21 +1046,111 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val onPicture: ((ContentAdDetector.Picture) -> Unit)? = if (state.value.previewAds) { picture ->
             playbackPictures = (playbackPictures.filter { it.positionMs != picture.positionMs } + picture).takeLast(120)
         } else null
-        frameAdScanner.inspect(position, duration, capture, onPicture) { segment ->
-            if (!canInspectAdFrame() || adFrameVisible?.invoke() != true ||
-                manager.currentPosition !in segment.startMs until segment.endMs) return@inspect
-            frameAds = mergeAdSegments(frameAds + segment)
-            adPerformance?.detected("ocr", 1)
+        frameAdScanner.inspect(position, duration, capture, onPicture,
+            onAd = onAd@{ segment ->
+                if (!canCaptureAdFrame() || adFrameVisible?.invoke() != true ||
+                    manager.currentPosition !in segment.startMs until segment.endMs) return@onAd
+                frameAds = mergeAdSegments(frameAds + segment)
+                adPerformance?.detected("ocr", 1)
+                rebuildAdTimeline()
+            },
+            onCopyAd = onCopyAd@{ segment ->
+                if (copyAdEnd != null) {
+                    copySuspicions = listOf(AdSegment(segment.startMs, copyAdEnd!!))
+                } else {
+                    copySuspicions = listOf(segment)
+                    refineCopyAdEnd(segment.startMs)
+                }
+                maybeSkipAd()
+            },
+        )
+    }
+
+    /**
+     * 文案命中后定位广告真正的结束边界。片头广告没有前置黑场，只能从命中点往后扫，
+     * 找「非黑→黑→非黑」的转场（findAdEnd）。拿到终点后更新区间，用户点跳过即可
+     * 一步跳到正片，而不是只跳过有文案的几秒。
+     */
+    private fun refineCopyAdEnd(startMs: Long) {
+        if (copyBoundaryJob?.isActive == true) return
+        val media = manager.adPreviewMedia() ?: return
+        val session = manager.adSession
+        val cacheOnly = media.hasSegmentCache
+        val end = minOf(startMs + ContentAdDetector.MAX_AD_MS, manager.duration)
+        if (end - startMs < 6_000L) return
+        copyBoundaryJob = scope.launch {
+            val result = adPreview.scanForward(media, AdSegment(startMs, end), picture = true, cacheOnly = cacheOnly)
+            if (!isActive || manager.adSession !== session) {
+                flushPendingCopySkip(startMs)
+                return@launch
+            }
+            if (result == null) {
+                adPerformance?.detected("copy-end-fail", 1)
+                flushPendingCopySkip(startMs)
+                return@launch
+            }
+            val adEnd = withContext(Dispatchers.Default) {
+                ContentAdDetector.findAdEnd(startMs, result.pictures, result.audio)
+            }
+            if (!isActive || manager.adSession !== session || adEnd == null) {
+                flushPendingCopySkip(startMs)
+                return@launch
+            }
+            copyAdEnd = adEnd
+            copySuspicions = listOf(AdSegment(startMs, adEnd))
+            adPerformance?.detected("copy-end", 1)
             rebuildAdTimeline()
+            if (pendingCopySkip) {
+                pendingCopySkip = false
+                val position = manager.currentPosition
+                if (position in startMs until adEnd) skipAd(AdSegment(startMs, adEnd), position)
+            }
+            mutableState.update { it.copy(adSkipPending = false) }
+            maybeSkipAd()
         }
     }
 
+    /** 精确定位失败时不再让用户挂起，按当前临时区间完成一次跳过。 */
+    private fun flushPendingCopySkip(startMs: Long) {
+        mutableState.update { it.copy(adSkipPending = false) }
+        if (!pendingCopySkip) return
+        pendingCopySkip = false
+        val position = manager.currentPosition
+        val end = copyAdEnd ?: copySuspicions.firstOrNull { it.startMs == startMs }?.endMs
+        if (end != null && position in startMs until end) skipAd(AdSegment(startMs, end), position)
+    }
+
+    private fun resetCopyAd() {
+        copyBoundaryJob?.cancel()
+        copyBoundaryJob = null
+        copyAdEnd = null
+        pendingCopySkip = false
+        copySuspicions = emptyList()
+        mutableState.update { it.copy(adSkipPending = false) }
+    }
+
+    /**
+     * HLS 标记检测是纯 CPU 解析播放列表，不依赖画面，不应被缓冲/拖动/预览阻断。
+     * onTimelineChanged() 只据此决定是否检测；播放状态只影响画面采样那一路。
+     */
+    private fun canScanHls(): Boolean =
+        state.value.detectAds && !url.isNullOrBlank() && manager.duration > 0
+
+    /**
+     * 画面采样（OCR / 指纹）门槛。缓冲态允许继续：TextureView 在缓冲时保留最后一帧，
+     * 且 AdCountdownDetector 用播放位置而非墙钟计时，重复帧不会误配成递减读数。
+     * framePreview 可见时不硬性阻断，只是暂停采样，松手后可立即续采。
+     */
     private fun canInspectAdFrame(): Boolean {
         val current = state.value
-        return current.detectAds && current.prepared && !current.preparing && !current.buffering &&
-            !current.resolvingEpisode && !framePreview.state.value.visible && firstFrameRendered &&
-            current.adMarkStart == null && manager.isPlaying && manager.canSeek && !manager.isLive && manager.duration > 0
+        return current.detectAds && current.prepared && !current.preparing &&
+            !current.resolvingEpisode && firstFrameRendered && current.adMarkStart == null &&
+            manager.canSeek && !manager.isLive && manager.duration > 0
     }
+
+    /** 画面是否允许真正抓帧（比 canInspectAdFrame 更严：拖动预览时不抓，避免抓到预览层）。 */
+    private fun canCaptureAdFrame(): Boolean =
+        canInspectAdFrame() && !framePreview.state.value.visible && state.value.playing
 
     private val adScanBusy: Boolean
         get() = previewJob?.isCompleted == false || adLearningJob?.isCompleted == false
@@ -1122,7 +1238,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 return true
             }
         }
-        val candidate = (detectedAds.suspected + previewSuspicions + playbackSuspicions).firstOrNull {
+        val candidate = (detectedAds.suspected + previewSuspicions + playbackSuspicions + copySuspicions).firstOrNull {
             state.value.adMarkStart == null && position >= it.startMs && position < it.endMs && it !in skippedSuspicions
         }
         setSuspectedAd(candidate)
@@ -1139,9 +1255,41 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val segment = suspectedAd ?: return
         val position = manager.currentPosition
         if (position < segment.startMs || position >= segment.endMs) return
-        skippedSuspicions += segment
-        skipAd(segment, position)
+        if (segment in copySuspicions && copyAdEnd == null && copyBoundaryJob?.isActive == true) {
+            pendingCopySkip = true
+            mutableState.update { it.copy(adSkipPending = true) }
+            return
+        }
+        val finalSegment = if (segment in copySuspicions && copyAdEnd != null) {
+            AdSegment(segment.startMs, copyAdEnd!!)
+        } else segment
+        skippedSuspicions += finalSegment
+        learnConfirmedAd(finalSegment)
+        skipAd(finalSegment, position)
     }
+
+    /**
+     * 用户主动确认广告后的轻量学习：只用已采集的音频/预扫快照，不启动后台补采，
+     * 也不依赖 previewAds 开关。学习成功即落盘到 AdAudioTemplates。
+     */
+    private fun learnConfirmedAd(segment: AdSegment) {
+        val length = segment.endMs - segment.startMs
+        if (length !in 5_000..ContentAdDetector.MAX_AD_MS) return
+        val played = manager.adAudioSnapshot()?.second.orEmpty()
+        val media = manager.adPreviewMedia()
+        val scanned = if (media != null && previewIdentity == media.identity) previewAudio else emptyMap()
+        val key = url?.let(::sourceKey)
+        ContentAdDetector.learn(segment, scanned + played)?.let { template ->
+            adTemplates.add(template, key)
+            adPerformance?.detected("confirm-learn", 1)
+        }
+    }
+
+    /** 片源标识：去掉 query 的 URL hash，供同片源/同链接重播时复用指纹。 */
+    private fun sourceKey(address: String): String =
+        address.substringBefore('?').substringBefore('#').let { MD5Utils.md5Encode(it).take(16) }
+
+    private val currentSourceKey: String? get() = url?.let(::sourceKey)
 
     private fun skipAd(segment: AdSegment, position: Long) {
         val target = segment.endMs.coerceAtMost(manager.duration)
@@ -1149,7 +1297,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         setSuspectedAd(null)
         seekTo(target, exact = true)
         adSkipUndo = position
-        mutableState.update { it.copy(canUndoAdSkip = true) }
+        mutableState.update { it.copy(canUndoAdSkip = true, adSkipPending = false) }
         adSkipNotice = scope.launch {
             delay(5_000)
             adSkipUndo = null

@@ -82,6 +82,56 @@ object ContentAdDetector {
         return candidates
     }
 
+    /**
+     * 已知广告起点时，从画面/音频轨迹里找广告真正的结束边界。
+     *
+     * 文案识别只能说明「这里是广告」，跳过必须落到广告结束处，否则只跳过文案那几秒，
+     * 用户点跳过时仍停在广告后半段。片头广告没有起始黑场，不能复用 [suggest] 的双向边界，
+     * 这里只找起点之后的第一个「广告 → 正片」转场：广告片尾黑场（主判据），
+     * 或静音结束后伴随明显场景切换（辅佐）。边界必须离起点 5~45 秒，避免抓到正片里的黑场。
+     */
+    fun findAdEnd(startMs: Long, pictures: List<Picture>, audio: Map<Long, Int>): Long? {
+        val timeline = pictures.asSequence().filter { it.positionMs >= startMs }
+            .sortedBy { it.positionMs }.toList()
+        if (timeline.size < 3) return null
+
+        for (i in 1 until timeline.size) {
+            val prev = timeline[i - 1]
+            val next = timeline[i]
+            if (next.positionMs - prev.positionMs !in 1..650) continue
+            if (prev.black || !next.black) continue
+            val blackFrom = next.positionMs
+            val resumes = timeline.any {
+                it.positionMs > blackFrom && !it.black && it.positionMs - blackFrom <= 3_000
+            }
+            val endsHere = blackFrom == timeline.last().positionMs
+            val length = blackFrom - startMs
+            if ((resumes || endsHere) && length in MIN_AD_MS..MAX_AD_MS) return blackFrom
+        }
+
+        for (i in 1 until timeline.size) {
+            val prev = timeline[i - 1]
+            val next = timeline[i]
+            if (next.positionMs - prev.positionMs !in 1..650) continue
+            if (prev.black || next.black) continue
+            if ((prev.signature xor next.signature).countOneBits() < 20) continue
+            if (!silentThenSound(next.positionMs, audio)) continue
+            val end = next.positionMs
+            if (end - startMs in MIN_AD_MS..MAX_AD_MS) return end
+        }
+        return null
+    }
+
+    private fun silentThenSound(positionMs: Long, audio: Map<Long, Int>): Boolean {
+        val center = positionMs / AUDIO_STEP_MS * AUDIO_STEP_MS
+        val beforeQuiet = (center - 4 until center).count { audio[it * AUDIO_STEP_MS] == NO_SOUND } >= 2
+        val afterSound = (center until center + 4).count {
+            val value = audio[it * AUDIO_STEP_MS]
+            value != null && value != MISSING_AUDIO && value != NO_SOUND
+        } >= 2
+        return beforeQuiet && afterSound
+    }
+
     private fun quietNear(positionMs: Long, audio: Map<Long, Int>): Boolean {
         val center = positionMs / AUDIO_STEP_MS * AUDIO_STEP_MS
         return (-2L..2L).count { audio[center + it * AUDIO_STEP_MS] == NO_SOUND } >= 2

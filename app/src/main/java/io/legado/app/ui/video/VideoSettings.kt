@@ -85,6 +85,22 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
                     VideoSettingsSwitchRow("预扫内嵌广告", "缓冲充足时向前扫描，匹配已标记广告的声音", playback.previewAds,
                         enabled = playback.detectAds, onCheckedChange = VideoPlaybackBridge::setAdPreview)
                     VideoSettingsDivider()
+                    val sensitivityLabels = listOf("保守", "标准", "激进")
+                    val sensitivitySummaries = listOf(
+                        "最严格匹配，误跳最少，可能漏掉部分广告",
+                        "平衡识别率与误跳，推荐日常使用",
+                        "最积极识别，覆盖更多广告，误跳风险略高",
+                    )
+                    val level = playback.adSensitivity
+                    VideoSettingsValueRow(
+                        "检测灵敏度", sensitivityLabels.getOrNull(level) ?: "标准",
+                        sensitivitySummaries.getOrNull(level),
+                    ) {
+                        val next = (level + 1) % sensitivityLabels.size
+                        VideoPlaybackBridge.setAdSensitivity(next)
+                        context.toastOnUi("检测灵敏度：${sensitivityLabels[next]}")
+                    }
+                    VideoSettingsDivider()
                     VideoSettingsValueRow("已学习的广告", "清除", "只保存声音特征，下次按当前片源重新定位") {
                         VideoPlaybackBridge.clearLearnedAds()
                         context.toastOnUi("已清除广告声音特征")

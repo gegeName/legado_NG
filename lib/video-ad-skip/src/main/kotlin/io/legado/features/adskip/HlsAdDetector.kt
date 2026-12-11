@@ -14,14 +14,21 @@ object HlsAdDetector {
     private data class Cue(val startMs: Long, val durationMs: Long?)
 
     private val attribute = Regex("(?:^|,)\\s*([A-Z0-9-]+)=(?:\"([^\"]*)\"|([^,]*))")
-    private val adPath = Regex("(?:^|[/._-])(?:ad|ads|advert|advertisement|guanggao|tuiguang|sponsor)(?:[/._-]|$)", RegexOption.IGNORE_CASE)
+    private val adPath = Regex(
+        "(?:^|[/._-])(?:ad|ads|advert|advertisement|guanggao|tuiguang|sponsor|gg|promo|promotion|duanzi)(?:[/._-]|$)",
+        RegexOption.IGNORE_CASE,
+    )
     private val hashedAdPath = Regex("(?:^|[/._-])ad[a-f0-9]{4,}(?:[/._-]|$)", RegexOption.IGNORE_CASE)
-    private val adHosts = setOf("g.doubleclick.net", "googleads.g.doubleclick.net")
-    private val adClasses = setOf("ad", "ads", "advertisement", "com.apple.hls.ad")
+    private val adHosts = setOf(
+        "g.doubleclick.net", "googleads.g.doubleclick.net", "ad.doubleclick.net",
+        "pagead2.googlesyndication.com", "publishermedia.net",
+    )
+    private val adClasses = setOf(
+        "ad", "ads", "advertisement", "com.apple.hls.ad", "com.apple.hls.interstitial",
+    )
 
     fun detect(tags: List<String>, segments: List<HlsAdSegment>, programStartMs: Long?): HlsAdBreaks {
         val duration = segments.lastOrNull()?.endMs ?: return HlsAdBreaks()
-        // Media3 retains EXTINF lines in order. Ignore lists whose tags omit segment positions (e.g. delta updates).
         val hasCueTags = tags.count { it.startsWith("#EXTINF:") } == segments.size
         val ranges = linkedMapOf<String, Map<String, String>>()
         val confirmed = mutableListOf<AdSegment>()
@@ -45,11 +52,12 @@ object HlsAdDetector {
                 }
                 hasCueTags && tag == "#EXT-X-CUE-IN" -> {
                     cue?.let { marker ->
-                        val declaredEnd = marker.durationMs?.let { boundedEnd(marker.startMs, it, duration) }
+                        val declaredEnd = marker.durationMs?.let { end ->
+                            boundedEnd(marker.startMs, end, duration).takeIf { it != Long.MAX_VALUE } ?: duration
+                        }
                         val range = interval(marker.startMs, position, duration)
                         if (range != null) {
-                            // A conflicting duration may indicate a missing or mispaired splice marker.
-                            if (declaredEnd == null || kotlin.math.abs(declaredEnd - position) <= 1_000) confirmed += range
+                            if (declaredEnd == null || kotlin.math.abs(declaredEnd - position) <= 2_000) confirmed += range
                             else interval(marker.startMs, minOf(declaredEnd, position), duration)?.let(suspected::add)
                         }
                     }
@@ -63,8 +71,9 @@ object HlsAdDetector {
             for (fields in ranges.values) {
                 if ("SCTE35-OUT" !in fields && fields["CLASS"]?.lowercase() !in adClasses) continue
                 val start = date(fields["START-DATE"])?.minus(programStartMs) ?: continue
+                val length = seconds(fields["X-RESUME-OFFSET"]) ?: seconds(fields["DURATION"])
                 val end = date(fields["END-DATE"])?.minus(programStartMs)
-                    ?: seconds(fields["DURATION"])?.let { boundedEnd(start, it, duration) }
+                    ?: length?.let { boundedEnd(start, it, duration) }
                 if (end != null) interval(start, end, duration)?.let(confirmed::add)
                 else seconds(fields["PLANNED-DURATION"])?.let {
                     interval(start, boundedEnd(start, it, duration), duration)?.let(suspected::add)
@@ -79,21 +88,25 @@ object HlsAdDetector {
                 authorityAndPath.substringBefore('/').lowercase() in adHosts
         }.mapNotNull { interval(it.startMs, it.endMs, duration) }.toList()
 
-        // Some stitched VOD playlists expose a pre-roll as a hashed `adXXXX` path
-        // followed by an explicit discontinuity, but omit CUE/DATERANGE metadata.
-        // Only auto-confirm such a block when both splice boundaries are explicit.
         val hashedAdBlocks = segments.groupBy { segmentPath(it.uri).substringBeforeLast('/') }
             .filterKeys(hashedAdPath::containsMatchIn).values
             .mapNotNull { block ->
                 val start = block.first().startMs
                 val end = block.last().endMs
-                interval(start, end, duration)?.takeIf {
+                val range = interval(start, end, duration)?.takeIf {
                     block.zipWithNext().all { (first, next) -> first.endMs == next.startMs } &&
-                        end - start in 5_000..120_000 &&
-                        (start == 0L || start in discontinuities) && end in discontinuities
+                        end - start in 3_000..180_000
+                } ?: return@mapNotNull null
+                val startMarked = start == 0L || start in discontinuities
+                val endMarked = end in discontinuities
+                when {
+                    startMarked && endMarked -> range to true
+                    startMarked || endMarked -> range to false
+                    else -> null
                 }
             }
-        confirmed += hashedAdBlocks
+        confirmed += hashedAdBlocks.filter { it.second }.map { it.first }
+        suspected += hashedAdBlocks.filterNot { it.second }.map { it.first }
         val verified = mergeAdSegments(confirmed)
         val candidates = mergeAdSegments(suspected + keywordRanges).filter { candidate ->
             (candidate.startMs > 0 || candidate.endMs < duration) &&
@@ -109,8 +122,10 @@ object HlsAdDetector {
 
     private fun interval(start: Long, end: Long, duration: Long): AdSegment? {
         val first = start.coerceAtLeast(0)
-        // Explicit/misconfigured tags must not skip the entire item or continue past its end.
-        return if (end > first && end <= duration && (first > 0 || end < duration)) AdSegment(first, end) else null
+        val boundedEnd = minOf(end, duration)
+        return if (boundedEnd > first && !(first == 0L && boundedEnd >= duration)) {
+            AdSegment(first, boundedEnd)
+        } else null
     }
 
     private fun boundedEnd(start: Long, length: Long, duration: Long): Long =

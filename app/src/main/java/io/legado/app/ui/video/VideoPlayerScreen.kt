@@ -261,7 +261,18 @@ fun VideoPlayerScreen(
                             VideoTextAction("重试") { VideoPlaybackBridge.retry() }
                         }
                     }
-                    if ((state.canUndoAdSkip || state.canSkipSuspectedAd) && hint == null) Text(
+                    if (state.adSkipPending) Row(
+                        Modifier.align(Alignment.TopCenter)
+                            .windowInsetsPadding(controlInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                            .padding(top = 64.dp)
+                            .background(Color.Black.copy(alpha = .72f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(12.dp), color = Color.White, strokeWidth = 2.dp)
+                        Text("正在定位广告结尾…", color = Color.White, fontSize = 14.sp)
+                    } else if ((state.canUndoAdSkip || state.canSkipSuspectedAd) && hint == null) Text(
                         if (state.canUndoAdSkip) "已跳过广告 · 撤销" else "跳过疑似广告", Modifier.align(Alignment.TopCenter)
                         .windowInsetsPadding(controlInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
                         .padding(top = 64.dp)
@@ -271,7 +282,7 @@ fun VideoPlayerScreen(
                             else VideoPlaybackBridge.skipSuspectedAd()
                         }
                         .padding(12.dp, 6.dp), color = Color.White, fontSize = 14.sp)
-                    hint?.let { Text(it, Modifier.align(Alignment.TopCenter)
+                    if (!state.adSkipPending) hint?.let { Text(it, Modifier.align(Alignment.TopCenter)
                         .windowInsetsPadding(controlInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
                         .padding(top = 64.dp)
                         .background(Color.Black.copy(alpha = .6f), RoundedCornerShape(8.dp)).padding(12.dp, 6.dp),

@@ -31,6 +31,7 @@ import io.legado.features.api.video.PlaybackRequest
 import io.legado.features.preload.StandbyBufferBudget
 import splitties.init.appCtx
 import java.io.File
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 interface VideoPlaybackListener {
@@ -193,7 +194,7 @@ internal class Media3VideoEngine {
         val timeline = current.currentTimeline
         if (timeline.isEmpty || current.isCurrentMediaItemLive) return null
         val manifest = timeline.getWindow(current.currentMediaItemIndex, timelineWindow).manifest as? HlsManifest
-        return manifest?.mediaPlaylist?.takeIf { it.hasEndTag }
+        return manifest?.mediaPlaylist
     }
 
     private val renderedVideoSize get() = player?.videoSize?.takeIf { it.width > 0 && it.height > 0 }
@@ -453,7 +454,23 @@ internal class Media3VideoEngine {
 }
 
 @SuppressLint("UnsafeOptInUsageError")
-internal fun HlsMediaPlaylist.detectAds(): HlsAdBreaks = HlsAdDetector.detect(tags, segments.map { segment ->
-    HlsAdSegment(segment.relativeStartTimeUs / 1_000,
-        (segment.relativeStartTimeUs + segment.durationUs) / 1_000, segment.url)
-}, startTimeUs.takeIf { hasProgramDateTime }?.div(1_000))
+internal fun HlsMediaPlaylist.detectAds(): HlsAdBreaks {
+    val programStartMs = startTimeUs.takeIf { hasProgramDateTime }?.div(1_000)
+    val hlsSegments = segments.map { segment ->
+        HlsAdSegment(segment.relativeStartTimeUs / 1_000,
+            (segment.relativeStartTimeUs + segment.durationUs) / 1_000, segment.url)
+    }
+    val interstitialTags = interstitials.mapNotNull { ad ->
+        val start = Instant.ofEpochMilli(ad.startDateUnixUs / 1_000).toString()
+        val durationUs = ad.durationUs.takeIf { it > 0 }
+            ?: ad.plannedDurationUs.takeIf { it > 0 }
+            ?: (ad.endDateUnixUs - ad.startDateUnixUs).takeIf { it > 0 }
+            ?: return@mapNotNull null
+        val id = ad.id.ifBlank { "interstitial" }.replace('"', ' ')
+        val resume = ad.resumeOffsetUs.takeIf { it > 0 && it < durationUs }
+        val resumeAttr = resume?.let { ",X-RESUME-OFFSET=${it / 1_000_000.0}" }.orEmpty()
+        "#EXT-X-DATERANGE:ID=\"$id\",CLASS=\"com.apple.hls.interstitial\"," +
+            "START-DATE=\"$start\",DURATION=${durationUs / 1_000_000.0}$resumeAttr"
+    }
+    return HlsAdDetector.detect(tags + interstitialTags, hlsSegments, programStartMs)
+}

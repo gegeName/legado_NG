@@ -170,10 +170,6 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
             if (showSeekPreview) {
                 val bitmap = preview.bitmap.takeIf { framePreviewEnabled && preview.revision == state.mediaRevision }
                 val scrubReady by VideoPlaybackBridge.scrubPreviewReady.collectAsState()
-                // 只要处于预览拖动且功能开启，就给小窗固定高度。第二个 player 异步 prepare
-                // 期间 scrubReady=false、普通网络源又没有缩略图(bitmap=null)，若按“有画面才给
-                // 高度”处理会导致长按后小窗高度为 0 看起来没显示，等滑动一会儿 player 就绪
-                // 才冒出来。改为先显示黑框+时间占位，画面就绪后自动填入，视觉上稳定出现。
                 val showFrameBox = framePreviewEnabled
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
