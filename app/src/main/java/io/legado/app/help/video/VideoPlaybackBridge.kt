@@ -1173,6 +1173,14 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     maybeSkipAd()
                 }
             },
+            onCopyAdCancel = {
+                clearCopyEnd()
+                copySuspicions = emptyList()
+                copySignatureKeys = emptySet()
+                clearPendingCopySkip()
+                setSuspectedAd(null)
+                adPerformance?.detected("copy-watermark-cancel", 1)
+            },
         )
     }
 

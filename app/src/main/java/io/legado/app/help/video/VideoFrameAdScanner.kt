@@ -40,6 +40,7 @@ internal class VideoFrameAdScanner {
         onAd: (AdSegment) -> Unit,
         onCopyAd: ((AdSegment, Set<String>) -> Unit)? = null,
         onCopyAdEnd: ((Long) -> Unit)? = null,
+        onCopyAdCancel: (() -> Unit)? = null,
     ) {
         sampling = true
         val now = SystemClock.elapsedRealtime()
@@ -59,6 +60,8 @@ internal class VideoFrameAdScanner {
             return
         }
         val sampleGeneration = generation
+        val frameW = bitmap.width.toFloat().coerceAtLeast(1f)
+        val frameH = bitmap.height.toFloat().coerceAtLeast(1f)
         inFlight = true
         try {
             recognizer.process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener { task ->
@@ -70,14 +73,27 @@ internal class VideoFrameAdScanner {
                     nextSampleAt = SystemClock.elapsedRealtime() + params.failureSilenceMs
                     return@addOnCompleteListener
                 }
-                val lines = task.result.textBlocks.flatMap { block ->
+                val allLines = task.result.textBlocks.flatMap { block ->
                     val text = block.lines.map { it.text }
                     text + text.zipWithNext { first, second -> "$first $second" }
                 }
                 if (onCopyAd != null) {
-                    inspectCopy(positionMs, lines, onCopyAd, onCopyAdEnd)
+                    val positioned = task.result.textBlocks.flatMap { block ->
+                        block.lines.map { line ->
+                            val box = line.boundingBox
+                            AdCopyDetector.PositionedLine(
+                                line.text,
+                                (box?.left ?: 0).toFloat() / frameW,
+                                (box?.top ?: 0).toFloat() / frameH,
+                                (box?.right ?: frameW.toInt()).toFloat() / frameW,
+                                (box?.bottom ?: frameH.toInt()).toFloat() / frameH,
+                            )
+                        }
+                    }
+                    val copyLines = copyDetector.filterCornerText(positioned)
+                    inspectCopy(positionMs, copyLines, onCopyAd, onCopyAdEnd, onCopyAdCancel)
                 }
-                val segment = detector.inspect(positionMs, durationMs, lines)
+                val segment = detector.inspect(positionMs, durationMs, allLines)
                 scheduleNext(now, positionMs)
                 segment?.let(onAd)
             }
@@ -95,16 +111,25 @@ internal class VideoFrameAdScanner {
      * 文案消失超过 1.5s 后封口，等待下一次机会。
      */
     private fun inspectCopy(
-        positionMs: Long, lines: List<String>,
+        positionMs: Long, copyLines: List<String>,
         onCopyAd: (AdSegment, Set<String>) -> Unit, onCopyAdEnd: ((Long) -> Unit)?,
+        onCopyAdCancel: (() -> Unit)? = null,
     ) {
-        val match = copyDetector.inspect(lines, params.copyMinScore, params.copyRequireStrong)
+        val match = copyDetector.inspect(copyLines, params.copyMinScore, params.copyRequireStrong)
+        val hasCopyText = copyLines.isNotEmpty()
         if (match == null) {
-            if (copyActive && positionMs - copyLastAt > COPY_END_GRACE_MS) {
+            if (copyActive && (!hasCopyText || positionMs - copyLastAt > COPY_END_GRACE_MS)) {
                 copyActive = false
                 copyHits = 0
-                onCopyAdEnd?.invoke(copyLastAt + COPY_END_BUFFER_MS)
+                if (hasCopyText) onCopyAdEnd?.invoke(copyLastAt + COPY_END_BUFFER_MS) else onCopyAdCancel?.invoke()
             }
+            return
+        }
+        if (copyActive && positionMs - copyFirstAt > WATERMARK_PERSIST_MS) {
+            copyActive = false
+            copyHits = 0
+            copyKeys.clear()
+            onCopyAdCancel?.invoke()
             return
         }
         copyKeys += match.keys
@@ -166,5 +191,7 @@ internal class VideoFrameAdScanner {
         const val COPY_TAIL_MS = 3_000L
         const val COPY_END_GRACE_MS = 1_500L
         const val COPY_END_BUFFER_MS = 700L
+        // 远超广告最长时长：常驻角标若漏过位置过滤，不会把整段正片圈成广告。
+        const val WATERMARK_PERSIST_MS = 60_000L
     }
 }

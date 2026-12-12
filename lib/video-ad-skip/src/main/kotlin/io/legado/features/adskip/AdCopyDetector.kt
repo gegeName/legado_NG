@@ -18,6 +18,44 @@ class AdCopyDetector {
      */
     data class Match(val score: Int, val label: String, val keys: Set<String> = emptySet())
 
+    /** 一行带归一化位置（0..1）的 OCR 文本，坐标来自 ML Kit 的 boundingBox。 */
+    data class PositionedLine(
+        val text: String,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+    ) {
+        val centerX: Float get() = (left + right) / 2f
+        val centerY: Float get() = (top + bottom) / 2f
+        val width: Float get() = right - left
+        val height: Float get() = bottom - top
+    }
+
+    /**
+     * 过滤画面四角的小块静止文字（台标、水印、站点角标 logo）。
+     *
+     * 正片里这类 logo 每帧都在，全文拼接后会和真正的广告文案一起命中，且天然满足
+     * 「连续多帧确认」，导致把正常播放误判为广告并跳过。只有同时满足「靠边角」和
+     * 「面积小」才过滤：片头广告的主体文案是大字，居中或占幅较大，不受影响。
+     */
+    fun filterCornerText(lines: Iterable<PositionedLine>): List<String> =
+        lines.filterNot(::isCornerBadge).map { it.text }
+
+    private fun isCornerBadge(line: PositionedLine): Boolean {
+        if (line.width <= 0f || line.height <= 0f) return false
+        if (line.width > MAX_BADGE_WIDTH || line.height > MAX_BADGE_HEIGHT) return false
+        val nearSide = line.centerX <= EDGE_RATIO || line.centerX >= 1f - EDGE_RATIO
+        val nearEdge = line.centerY <= EDGE_RATIO || line.centerY >= 1f - EDGE_RATIO
+        return nearSide && nearEdge
+    }
+
+    private companion object {
+        const val MAX_BADGE_WIDTH = 0.36f
+        const val MAX_BADGE_HEIGHT = 0.22f
+        const val EDGE_RATIO = 0.22f
+    }
+
     // 博彩/推广业务词：正片字幕几乎不会出现，单条即为强证据。
     private val strong = Regex(
         "棋牌|娱乐城|博彩|彩票|百家乐|德州扑克|老虎机|真人娱乐|线上娱乐|网络娱乐|" +
