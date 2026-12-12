@@ -84,6 +84,9 @@ data class VideoPlaybackState(
 
 /** A single media session shared by the activity and the overlay, independent of composition. */
 object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
+    /** 跳过后的决策冷却：给各检测源留出收敛时间，避免同一广告被多次跳转。 */
+    private const val SKIP_DECISION_COOLDOWN_MS = 2_000L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(VideoPlaybackState(
         detectAds = detectionEnabled, previewAds = previewEnabled, adSensitivity = sensitivityLevel,
@@ -230,6 +233,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var copySkipWatchdog: Job? = null
     private var pendingCopySkip = false
     private var pendingCopyStart: Long? = null
+    /** 刚执行过跳过的目标点；seek 完成前禁止再做跳过决策，避免同一次广告被跳两次。 */
+    private var skipSeekTarget: Long? = null
+    private var skipSeekAt = 0L
     private val frameAdScanner = VideoFrameAdScanner().also {
         it.configure(AdDetectionParams.forLevel(sensitivityLevel))
     }
@@ -741,6 +747,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         stablePlaybackSince = null
         contentSkipUndone = false
         clearAdSkipNotice()
+        skipSeekTarget = null
         frameAdScanner.reset()
         resetCopyAd()
         manualAds = emptyList()
@@ -1097,18 +1104,23 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 if (keys.isNotEmpty()) copySignatureKeys = keys
                 if (copyEndStart != null && copyEndStart != start) clearCopyEnd()
                 val position = manager.currentPosition
-                // 跨片源特征命中：同一段广告已在别处确认过跳过，直接用记住的时长落定终点。
-                // 高置信命中直接跳；单通用词只提示，避免不同博彩广告共用「棋牌」被误跳。
                 val shared = sharedAdCache.findMatch(keys, System.currentTimeMillis())
                 if (shared != null) {
                     val end = start + shared.durationMs
                     if (end > position && end <= manager.duration) {
+                        val confirmed = adTimeline.peekSegmentAt(position)
+                        if (confirmed != null) {
+                            adPerformance?.detected("confirmed-priority", 1)
+                            maybeSkipAd()
+                            return@onCopyAd
+                        }
                         copyEndStart = start
                         copyAdEnd = end
                         copyObservedEnd = null
                         copySuspicions = listOf(AdSegment(start, end))
                         rebuildAdTimeline()
                         if (shared.canAutoSkip) {
+                            if (skipDecisionBlocked()) return@onCopyAd
                             skippedSuspicions += AdSegment(start, end)
                             lastSkippedSignature = keys
                             adPerformance?.detected("shared-ad-auto-skip", 1)
@@ -1412,9 +1424,15 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             setSuspectedAd(null)
             return false
         }
+        if (skipDecisionBlocked()) {
+            setSuspectedAd(null)
+            return false
+        }
         val position = manager.currentPosition
         if (manager.isPlaying && state.value.adMarkStart == null) {
-            val segment = adTimeline.segmentAt(position)
+            // 只查看不消费：消费必须由 skipAd 在真正 seek 之后按完整区间进行，
+            // 否则同一广告被延长后换了个 AdSegment 值，就又能触发第二次跳转。
+            val segment = adTimeline.peekSegmentAt(position)
             if (segment != null) {
                 skipAd(segment, position)
                 return true
@@ -1444,7 +1462,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             if (precise != null && precise > position + 1_000L) {
                 skippedSuspicions += AdSegment(copyStart, precise)
                 learnConfirmedAd(AdSegment(copyStart, precise))
-                skipAd(AdSegment(copyStart, precise), position, remember = true)
+                skipAd(AdSegment(copyStart, precise), position, remember = true, force = true)
                 return
             }
             pendingCopySkip = true
@@ -1456,7 +1474,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         skippedSuspicions += segment
         learnConfirmedAd(segment)
-        skipAd(segment, position, remember = true)
+        skipAd(segment, position, remember = true, force = true)
     }
 
     /**
@@ -1518,18 +1536,44 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
     }
 
-    private fun skipAd(segment: AdSegment, position: Long, remember: Boolean = false) {
-        val target = segment.endMs.coerceAtMost(manager.duration)
+    /**
+     * 跳过后的决策冷却：seek 落地本身很快，单靠"位置到达目标"不足以覆盖随后陆续
+     * 到达的检测结果（缓存 20s → OCR 50s → 音频 84s 会各触发一次跳）。这里按
+     * 时间设冷却窗口，窗口内所有自动跳过来源都必须让路。
+     */
+    private fun skipDecisionBlocked(): Boolean {
+        val target = skipSeekTarget ?: return false
+        val elapsed = SystemClock.elapsedRealtime() - skipSeekAt
+        if (elapsed >= SKIP_DECISION_COOLDOWN_MS ||
+            manager.currentPosition >= target + SKIP_DECISION_COOLDOWN_MS
+        ) {
+            skipSeekTarget = null
+            return false
+        }
+        return true
+    }
+
+    private fun skipAd(
+        segment: AdSegment, position: Long, remember: Boolean = false, force: Boolean = false,
+    ) {
+        if (!force && skipDecisionBlocked()) return
+        if (!force && adTimeline.isConsumed(segment)) return
+        val covering = adTimeline.peekSegmentAt(position)
+        val wanted = if (covering != null && covering.endMs > segment.endMs) covering.endMs else segment.endMs
+        val target = wanted.coerceAtMost(manager.duration)
         if (target <= position) return
-        // 任何实际跳转都结束挂起状态，避免等待框残留或旧 watchdog 再跳一次。
+        val start = minOf(segment.startMs, covering?.startMs ?: segment.startMs)
+        adTimeline.consume(start, target)
         copySkipWatchdog?.cancel()
         copySkipWatchdog = null
         clearPendingCopySkip()
         setSuspectedAd(null)
         seekTo(target, exact = true)
+        skipSeekTarget = target
+        skipSeekAt = SystemClock.elapsedRealtime()
         adSkipUndo = position
         mutableState.update { it.copy(canUndoAdSkip = true) }
-        if (remember) rememberSkipInterval(AdSegment(segment.startMs, target), position)
+        if (remember) rememberSkipInterval(AdSegment(start, target), position)
         adSkipNotice = scope.launch {
             delay(5_000)
             adSkipUndo = null
@@ -1565,6 +1609,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     fun undoAdSkip() {
         val position = adSkipUndo ?: return
+        skipSeekTarget = null
         var changed = false
         if (lastSkippedSignature.isNotEmpty()) {
             sharedAdCache.forget(lastSkippedSignature)
