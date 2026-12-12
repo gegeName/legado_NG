@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSpec
-import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import io.legado.app.constant.AppLog
 import io.legado.app.help.config.AppConfig
@@ -151,12 +150,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     internal val framePreviewState = framePreview.state
     private val scrubPlayer = ScrubPreviewPlayer(appCtx) { AppLog.put(it) }
     private var scrubRevision: Int? = null
-    private val mutableScrubReady = MutableStateFlow(false)
-    val scrubPreviewReady = mutableScrubReady.asStateFlow()
+    private val mutableScrubAvailable = MutableStateFlow(false)
+    val scrubPreviewAvailable = mutableScrubAvailable.asStateFlow()
     private val mutableScrubRendered = MutableStateFlow(false)
     val scrubFrameRendered = mutableScrubRendered.asStateFlow()
     init {
-        scrubPlayer.onReadyChanged = { ready -> mutableScrubReady.value = ready }
+        scrubPlayer.onAvailableChanged = { available -> mutableScrubAvailable.value = available }
         scrubPlayer.onRendered = { rendered -> mutableScrubRendered.value = rendered }
     }
     private var cacheFillJob: Job? = null
@@ -280,16 +279,13 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         resetCopyAd()
         frameAdScanner.reset()
         val target = position.coerceIn(0, current.duration - 1)
+        framePreview.begin(revision, target)
         manager.scrubConfig()?.let { config ->
             scrubPlayer.configure(revision, config.key, config.item, config.factory)
-            scrubPlayer.seekParameters(SeekParameters.EXACT)
             scrubRevision = revision
             scrubPlayer.seekTo(target)
-            mutableScrubReady.value = scrubPlayer.ready
-            mutableScrubRendered.value = scrubPlayer.frameRendered
-            scrubPlayer.refresh()
+            mutableScrubAvailable.value = scrubPlayer.available
         }
-        framePreview.begin(revision, target)
     }
 
     internal fun updateFramePreview(revision: Int, position: Long) {
@@ -300,20 +296,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         framePreview.move(revision, target)
     }
 
-    /** UI 的 TextureView 就绪/销毁时把 Surface 交给第二个 player。 */
-    internal fun attachScrubSurface(surface: Surface?, revision: Int) {
-        if (surface == null) {
-            scrubPlayer.detachSurface()
-            mutableScrubRendered.value = false
-            return
-        }
-        if (state.value.mediaRevision != revision) return
+    internal fun attachScrubSurface(surface: Surface, revision: Int) {
+        if (revision != scrubRevision || revision != state.value.mediaRevision || !framePreview.state.value.visible) return
         scrubPlayer.setSurface(surface)
-        mutableScrubRendered.value = scrubPlayer.frameRendered
-        scrubPlayer.refresh()
     }
 
-    internal fun releaseScrubPreview() = scrubPlayer.release()
+    internal fun detachScrubSurface(surface: Surface) = scrubPlayer.detachSurface(surface)
 
     internal fun finishFrameScrub(revision: Int, position: Long) {
         val current = state.value
@@ -330,17 +318,18 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     internal fun endFrameScrub(revision: Int) {
         framePreview.endScrub(revision)
-        scrubPlayer.detachSurface()
-        mutableScrubReady.value = false
-        mutableScrubRendered.value = false
+        if (scrubRevision == revision) {
+            scrubPlayer.detachSurface()
+            mutableScrubAvailable.value = false
+        }
     }
 
     internal fun cancelFramePreview(revision: Int? = null) {
         framePreview.cancel(revision)
-        scrubPlayer.release()
-        scrubRevision = null
-        mutableScrubReady.value = false
-        mutableScrubRendered.value = false
+        if (revision == null || scrubRevision == revision) {
+            scrubPlayer.release()
+            scrubRevision = null
+        }
     }
 
     fun resize(owner: Any, surface: Surface, width: Int, height: Int) {
@@ -493,7 +482,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             val revision = state.value.mediaRevision
             manager.scrubConfig()?.let { config ->
                 scrubPlayer.configure(revision, config.key, config.item, config.factory)
-                scrubPlayer.seekParameters(SeekParameters.EXACT)
                 scrubRevision = revision
             }
         }

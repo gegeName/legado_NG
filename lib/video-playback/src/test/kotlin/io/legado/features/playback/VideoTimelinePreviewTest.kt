@@ -16,6 +16,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Request
 import kotlinx.coroutines.Job
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +31,7 @@ class VideoTimelinePreviewTest {
     private val diskCache by lazy { VideoDiskCache(RuntimeEnvironment.getApplication()) }
 
     @Test
-    fun draggingOutOfCoveredBucketKeepsPreviousImageAndReturningRestoresExactImage() {
+    fun draggingUsesCurrentBucketAndClearsDistantImage() {
         // A cancelled worker scope isolates the synchronous memory lookup.
         val preview = VideoFramePreview(CoroutineScope(Job().apply { cancel() }), diskCache, downloadImage = { null })
         preview.open("https://example.com/episode.mp4", emptyMap(), 90_000, null, null, null)
@@ -38,14 +40,13 @@ class VideoTimelinePreviewTest {
 
         preview.begin(10, 1_500)
         assertSame(bitmap, preview.state.value.bitmap)
-        preview.move(10, 10_000)
+        preview.move(10, 2_100)
         assertSame(bitmap, preview.state.value.bitmap)
         assertTrue(preview.state.value.nearby)
         preview.move(10, 45_000)
         assertTrue(preview.state.value.visible)
-        assertSame(bitmap, preview.state.value.bitmap)
-        assertTrue(preview.state.value.nearby)
-        preview.move(10, 2_900)
+        assertNull(preview.state.value.bitmap)
+        preview.move(10, 1_900)
         assertSame(bitmap, preview.state.value.bitmap)
         assertFalse(preview.state.value.nearby)
         preview.cancel(10)
@@ -62,7 +63,7 @@ class VideoTimelinePreviewTest {
     }
 
     @Test
-    fun uncachedRemoteTargetReplacesPreviousNearbyImage() = runBlocking<Unit> {
+    fun uncachedRemoteTargetLoadsItsOwnImage() = runBlocking<Unit> {
         val work = CoroutineScope(coroutineContext + Job())
         val targetRequested = CompletableDeferred<Long>()
         val old = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
@@ -79,6 +80,7 @@ class VideoTimelinePreviewTest {
             preview.sample(1_500) { old }
             preview.begin(20, 1_500)
             preview.move(20, 45_000)
+            assertNull(preview.state.value.bitmap)
 
             withTimeout(5_000) {
                 assertEquals(45_000L, targetRequested.await())
@@ -91,6 +93,44 @@ class VideoTimelinePreviewTest {
             work.cancel()
         }
     }
+    @Test
+    fun lateExtractionCannotPaintOverNewDragTarget() = runBlocking<Unit> {
+        val work = CoroutineScope(coroutineContext + Job())
+        val requested = Channel<Long>(Channel.UNLIMITED)
+        val finishOld = CountDownLatch(1)
+        val finishLatest = CountDownLatch(1)
+        val old = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
+        val latest = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
+        val preview = VideoFramePreview(work, diskCache, downloadImage = { null }, extractRemoteFrame = { _, _, position ->
+            requested.trySend(position)
+            when (position) {
+                12_000L -> if (finishOld.await(3, TimeUnit.SECONDS)) old else null
+                45_000L -> if (finishLatest.await(3, TimeUnit.SECONDS)) latest else null
+                else -> error("Unexpected target $position")
+            }
+        })
+        try {
+            preview.open("https://example.com/delayed.mp4", emptyMap(), 90_000, null, null, null)
+            withTimeout(5_000) {
+                preview.begin(30, 12_000)
+                assertEquals(12_000L, requested.receive())
+                preview.move(30, 45_000)
+                finishOld.countDown()
+                assertEquals(45_000L, requested.receive())
+                assertNull(preview.state.value.bitmap)
+                finishLatest.countDown()
+                preview.state.first { it.bitmap === latest }
+                preview.endScrub(30)
+                assertFalse(preview.state.value.visible)
+            }
+        } finally {
+            finishOld.countDown()
+            finishLatest.countDown()
+            preview.clear()
+            work.cancel()
+        }
+    }
+
     @Test
     fun scrubLoadsUnbufferedSheetAndReusesItAcrossTiles() = runBlocking<Unit> {
         val work = CoroutineScope(coroutineContext + Job())

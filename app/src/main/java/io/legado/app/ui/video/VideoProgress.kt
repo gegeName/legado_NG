@@ -134,7 +134,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                     true
                                 }
                                 if (movedBeforeLongPress == false) return@awaitEachGesture
-                                if (movedBeforeLongPress == null) {
+                                if (movedBeforeLongPress == null || framePreviewEnabled) {
                                     showSeekPreview = true
                                     if (framePreviewEnabled) {
                                         VideoPlaybackBridge.beginFramePreview(revision, checkNotNull(seeking))
@@ -169,7 +169,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
 
             if (showSeekPreview) {
                 val bitmap = preview.bitmap.takeIf { framePreviewEnabled && preview.revision == state.mediaRevision }
-                val scrubReady by VideoPlaybackBridge.scrubPreviewReady.collectAsState()
+                val scrubAvailable by VideoPlaybackBridge.scrubPreviewAvailable.collectAsState()
                 val frameRendered by VideoPlaybackBridge.scrubFrameRendered.collectAsState()
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
@@ -187,18 +187,23 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                             .background(Color.Black),
                         contentAlignment = Alignment.BottomCenter,
                     ) {
-                        if (scrubReady && framePreviewEnabled) {
+                        if (scrubAvailable && framePreviewEnabled) {
                             AndroidView(
                                 factory = { ctx ->
                                     TextureView(ctx).apply {
                                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                            private var output: Surface? = null
+
                                             override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) {
-                                                VideoPlaybackBridge.attachScrubSurface(Surface(s), state.mediaRevision)
+                                                output = Surface(s).also { VideoPlaybackBridge.attachScrubSurface(it, state.mediaRevision) }
                                             }
                                             override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) = Unit
                                             override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
-                                                VideoPlaybackBridge.attachScrubSurface(null, state.mediaRevision)
-                                                s.release()
+                                                output?.let {
+                                                    VideoPlaybackBridge.detachScrubSurface(it)
+                                                    it.release()
+                                                }
+                                                output = null
                                                 return true
                                             }
                                             override fun onSurfaceTextureUpdated(s: SurfaceTexture) = Unit
@@ -208,14 +213,18 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        if (!frameRendered && bitmap != null) {
-                            val image = remember(bitmap) { bitmap.asImageBitmap() }
-                            Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                        } else if (!frameRendered) {
-                            Text("加载预览…", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                        if (framePreviewEnabled && !frameRendered) {
+                            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                                if (bitmap != null) {
+                                    val image = remember(bitmap) { bitmap.asImageBitmap() }
+                                    Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                                } else {
+                                    Text("加载预览…", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                                }
+                            }
                         }
                         Text(
-                            if (!scrubReady && bitmap != null && preview.nearby) "${videoTime(position)} · 附近画面" else videoTime(position),
+                            if (!frameRendered && bitmap != null && preview.nearby) "${videoTime(position)} · 附近画面" else videoTime(position),
                             color = Color.White,
                             fontSize = 11.sp,
                             modifier = Modifier.background(Color.Black.copy(alpha = .7f), RoundedCornerShape(4.dp))

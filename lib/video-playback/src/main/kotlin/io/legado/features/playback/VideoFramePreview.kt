@@ -86,7 +86,6 @@ class VideoFramePreview(
     private var target: Target? = null
     private var previewPosition = 0L
     private var scrubActive = false
-    private var refinePosition = 0L
     private var refineRevision: Int? = null
     private var refineMedia: Media? = null
     private var sourceIndex: Job? = null
@@ -146,10 +145,7 @@ class VideoFramePreview(
     }
 
     fun endScrub(revision: Int) {
-        val current = state.value
-        if (current.revision != revision) return
-        scrubActive = false
-        publish(revision, current.bitmap, current.nearby)
+        cancel(revision)
     }
 
     private fun moveTo(revision: Int, position: Long) {
@@ -177,13 +173,10 @@ class VideoFramePreview(
         val candidates = primary + nearby
         val memoryIndex = candidates.indexOfFirst { cache[it.slot] != null }
         val cached = candidates.getOrNull(memoryIndex)
-        val previous = state.value.takeIf { it.revision == revision && it.bitmap != null }
         val cachedBitmap = cached?.let { cache[it.slot] }
-        publish(revision, cachedBitmap ?: previous?.bitmap, cached?.nearby ?: (previous != null))
-        if (memoryIndex == 0) {
-            refine?.cancel()
-            return
-        }
+        publish(revision, cachedBitmap, cached?.nearby == true)
+        if (cached?.nearby == false) refine?.cancel()
+        if (memoryIndex == 0) return
         load = scope.launch {
             val better = withContext(imageReader) {
                 val diskCandidates = if (memoryIndex < 0) candidates else candidates.take(memoryIndex)
@@ -199,6 +192,7 @@ class VideoFramePreview(
                 val (image, bitmap) = better
                 cache.put(image.slot, bitmap)
                 publish(revision, bitmap, image.nearby)
+                if (!image.nearby) refine?.cancel()
             }
             if (source == null || better?.first?.nearby == false || cached?.nearby == false) return@launch
             val storyboard = current.storyboard ?: return@launch
@@ -207,26 +201,27 @@ class VideoFramePreview(
             if (!isCurrent(current, revision, requested)) return@launch
             cache.put(source.slot, bitmap)
             publish(revision, bitmap, false)
+            refine?.cancel()
             withContext(imageReader) { images.write(current.key, source.slot, bitmap) }
         }
         if (cached?.nearby != false) {
-            refinePosition = position
             refineRevision = revision
             if (refine?.isActive != true) {
                 refine = scope.launch {
                     var failures = 0
                     refineLoop@ while (isActive) {
-                        delay(if (failures == 0) REFINE_SETTLE_MS else REFINE_RETRY_MS)
-                        val targetPosition = refinePosition
+                        if (failures > 0) delay(REFINE_RETRY_MS)
+                        val targetPosition = previewPosition
+                        val slot = fineSlot(targetPosition)
                         val targetRevision = refineRevision ?: break@refineLoop
                         if (media !== current || state.value.revision != targetRevision) break@refineLoop
                         val frameHls = hls?.frameAt(targetPosition)
                         val bitmap = withContext(generationWorker) {
                             ensureActive()
-                            val frame = current.local?.let { frames.fileFrame(it, targetPosition) }
-                                ?: current.cachedKey?.let { frames.cachedFrame(it, targetPosition) }
+                            val frame = current.local?.let { frames.fileFrame(it, targetPosition, exact = true) }
+                                ?: current.cachedKey?.let { frames.cachedFrame(it, targetPosition, exact = true) }
                                 ?: frameHls?.let {
-                                    frames.diskFrame(it.init, it.segment, targetPosition - it.startMs)
+                                    frames.diskFrame(it.init, it.segment, targetPosition - it.startMs, exact = true)
                                 }
                                 ?: extractRemoteFrame(current.address, current.headers, targetPosition)
                                 ?: return@withContext null
@@ -234,11 +229,10 @@ class VideoFramePreview(
                                 frame.recycle()
                                 ensureActive()
                             }
-                            images.write(current.key, fineSlot(targetPosition), frame)
                             frame
                         }
                         if (bitmap == null) {
-                            failures++
+                            failures = if (target?.fine == slot) failures + 1 else 0
                             if (failures >= 3) break@refineLoop
                             continue@refineLoop
                         }
@@ -247,12 +241,15 @@ class VideoFramePreview(
                             bitmap.recycle()
                             break@refineLoop
                         }
-                        cache.put(fineSlot(targetPosition), bitmap)
-                        if (refinePosition == targetPosition || state.value.nearby) {
+                        cache.put(slot, bitmap)
+                        if (target?.fine == slot) {
                             load?.cancel()
                             publish(targetRevision, bitmap, false)
                         }
-                        if (refinePosition == targetPosition) break@refineLoop
+                        if (save?.isActive != true) {
+                            save = scope.launch(Dispatchers.IO) { images.write(current.key, slot, bitmap) }
+                        }
+                        if (target?.fine == slot) break@refineLoop
                     }
                 }
             }
@@ -285,11 +282,11 @@ class VideoFramePreview(
     private fun nearbySlots(media: Media, position: Long): List<Image> {
         val candidates = mutableListOf<Pair<String, Long>>()
         val fine = position / FINE_MS
-        for (bucket in (fine - 5).coerceAtLeast(0)..fine + 5) {
+        for (bucket in (fine - 2).coerceAtLeast(0)..fine + 2) {
             if (bucket == fine || bucket * FINE_MS >= media.duration) continue
             val distance = kotlin.math.abs(position - (bucket * FINE_MS + FINE_MS / 2))
             // Include the maximum within-bucket error when enforcing the distance limit.
-            if (distance + FINE_MS / 2 <= MAX_NEARBY_MS) candidates += "f$bucket" to distance
+            if (distance + FINE_MS / 2 <= MAX_NEARBY_MS) candidates += fineSlot(bucket * FINE_MS) to distance
         }
         val coarse = position / media.coarseInterval
         for (bucket in (coarse - 1).coerceAtLeast(0)..coarse + 1) {
@@ -490,13 +487,12 @@ class VideoFramePreview(
     }
 
     private companion object {
-        const val FINE_MS = 3_000L
-        const val MAX_NEARBY_MS = 15_000L
-        const val REFINE_SETTLE_MS = 140L
+        const val FINE_MS = 1_000L
+        const val MAX_NEARBY_MS = 1_500L
         const val REFINE_RETRY_MS = 600L
         val storyboardHeaders = setOf("authorization", "cookie", "origin", "referer", "user-agent")
     }
 
-    private fun fineSlot(position: Long) = "f${position / FINE_MS}"
+    private fun fineSlot(position: Long) = "f1s_${position / FINE_MS}"
     private fun coarseSlot(media: Media, position: Long) = "c${media.coarseInterval}_${position / media.coarseInterval}"
 }

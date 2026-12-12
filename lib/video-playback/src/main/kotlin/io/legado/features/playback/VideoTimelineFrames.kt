@@ -11,29 +11,30 @@ import java.io.File
 
 @SuppressLint("UnsafeOptInUsageError")
 internal class VideoTimelineFrames(private val diskCache: VideoDiskCache) {
-    fun fileFrame(file: File, position: Long): Bitmap? = extract(position) { setDataSource(file.path) }
+    fun fileFrame(file: File, position: Long, exact: Boolean = false): Bitmap? =
+        extract(position, exact) { setDataSource(file.path) }
 
     fun remoteFrame(address: String, headers: Map<String, String>, position: Long): Bitmap? {
         val uri = Uri.parse(address)
         if (uri.scheme !in setOf("http", "https")) return null
-        return extract(position) { setDataSource(address, headers) }
+        return extract(position, exact = true) { setDataSource(address, headers) }
     }
 
     fun canReadCache(key: String) = diskCache.completeLength(key) != null
 
-    fun cachedFrame(key: String, position: Long): Bitmap? {
+    fun cachedFrame(key: String, position: Long, exact: Boolean = false): Bitmap? {
         val spec = DataSpec.Builder().setUri("video-cache:/").setKey(key).build()
-        return diskFrame(null, spec, position)
+        return diskFrame(null, spec, position, exact)
     }
 
     fun canReadSegment(frame: VideoHlsCache.Frame): Boolean =
         diskCache.cachedLength(frame.segment) != null &&
             (frame.init == null || diskCache.cachedLength(frame.init) != null)
 
-    fun diskFrame(init: DataSpec?, media: DataSpec, position: Long): Bitmap? {
+    fun diskFrame(init: DataSpec?, media: DataSpec, position: Long, exact: Boolean = false): Bitmap? {
         val mediaSize = diskCache.cachedLength(media) ?: return null
         val initSize = if (init == null) 0 else diskCache.cachedLength(init) ?: return null
-        return extract(position) {
+        return extract(position, exact) {
             setDataSource(object : MediaDataSource() {
                 override fun getSize() = initSize + mediaSize
                 override fun close() = Unit
@@ -80,7 +81,7 @@ internal class VideoTimelineFrames(private val diskCache: VideoDiskCache) {
         })
     }
 
-    private fun extract(position: Long, setup: MediaMetadataRetriever.() -> Unit): Bitmap? {
+    private fun extract(position: Long, exact: Boolean = false, setup: MediaMetadataRetriever.() -> Unit): Bitmap? {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setup()
@@ -91,7 +92,7 @@ internal class VideoTimelineFrames(private val diskCache: VideoDiskCache) {
             val scale = (240f / largest).coerceAtMost(1f)
             val targetWidth = (width * scale).toInt().coerceAtLeast(1)
             val targetHeight = (height * scale).toInt().coerceAtLeast(1)
-            val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
             if (Build.VERSION.SDK_INT >= 27) {
                 retriever.getScaledFrameAtTime(position * 1_000, option, targetWidth, targetHeight)
             } else if (largest <= 1920) {
