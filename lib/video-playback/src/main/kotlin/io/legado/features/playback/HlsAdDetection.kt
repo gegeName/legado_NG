@@ -1,6 +1,8 @@
 package io.legado.features.playback
 
 import android.annotation.SuppressLint
+import androidx.media3.common.C
+import androidx.media3.common.util.UriUtil
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import io.legado.features.adskip.HlsAdBreaks
 import io.legado.features.adskip.HlsAdDetector
@@ -11,8 +13,13 @@ import java.time.Instant
 fun HlsMediaPlaylist.detectAds(): HlsAdBreaks {
     val programStartMs = startTimeUs.takeIf { hasProgramDateTime }?.div(1_000)
     val hlsSegments = segments.map { segment ->
+        val openingResource = if (hasEndTag && !segment.hasGapTag && segment.initializationSegment == null &&
+            segment.fullSegmentEncryptionKeyUri == null && segment.drmInitData == null &&
+            segment.byteRangeLength == C.LENGTH_UNSET.toLong()) {
+            UriUtil.resolveToUri(baseUri, segment.url).toString()
+        } else null
         HlsAdSegment(segment.relativeStartTimeUs / 1_000,
-            (segment.relativeStartTimeUs + segment.durationUs) / 1_000, segment.url)
+            (segment.relativeStartTimeUs + segment.durationUs) / 1_000, segment.url, openingResource)
     }
     val interstitialTags = interstitials.mapNotNull { ad ->
         val start = Instant.ofEpochMilli(ad.startDateUnixUs / 1_000).toString()

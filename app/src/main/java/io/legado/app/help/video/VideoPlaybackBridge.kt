@@ -28,6 +28,7 @@ import io.legado.features.adskip.AdSkipTimeline
 import io.legado.features.adskip.ContentAdDetector
 import io.legado.features.adskip.CopyAdLocator
 import io.legado.features.adskip.HlsAdBreaks
+import io.legado.features.adskip.HlsOpeningSplice
 import io.legado.features.adskip.mergeAdSegments
 import io.legado.features.preload.AdPreviewPolicy
 import io.legado.features.preload.PlaybackLoadingGate
@@ -225,6 +226,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val hlsAdResults = IdentityHashMap<HlsMediaPlaylist, HlsAdBreaks>()
     private var hlsAdJob: Job? = null
     private var detectedAds = HlsAdBreaks()
+    private var confirmedHlsOpening: HlsOpeningSplice? = null
+    private var lastSkippedHlsOpeningKey: String? = null
     private val skippedSuspicions = mutableSetOf<AdSegment>()
     private var suspectedAd: AdSegment? = null
     private var frameAds = emptyList<AdSegment>()
@@ -762,6 +765,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         hlsAdSession = null
         hlsAdResults.clear()
         detectedAds = HlsAdBreaks()
+        confirmedHlsOpening = null
         skippedSuspicions.clear()
         suspectedAd = null
         rebuildAdTimeline()
@@ -811,6 +815,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private fun updateHlsAds(result: HlsAdBreaks) {
         if (result == detectedAds) return
         detectedAds = result
+        confirmedHlsOpening = result.openingSplice?.takeIf { splice ->
+            splice.segment in adSkipCache.segmentsFor(splice.cacheKey, manager.duration, System.currentTimeMillis())
+        }
         adPerformance?.detected("hls", result.confirmed.size)
         rebuildAdTimeline()
         setSuspectedAd(null)
@@ -868,6 +875,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         adLearningJob?.cancel()
         adTemplates.clear()
         adSkipCache.clear()
+        confirmedHlsOpening = null
         persistSkipCache()
         sharedAdCache.clear()
         lastCopyEvidence = null
@@ -1133,6 +1141,16 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             },
             onCopyAd = onCopyAd@{ segment, keys ->
                 if (!canCaptureAdFrame() || adFrameVisible?.invoke() != true) return@onCopyAd
+                val splice = detectedAds.openingSplice
+                if (splice != null && confirmedHlsOpening == null && !contentSkipUndone &&
+                    segment.startMs == 0L && position < splice.segment.endMs &&
+                    manager.currentPosition in 0L until splice.segment.endMs) {
+                    confirmedHlsOpening = splice
+                    if (adSkipCache.remember(splice.cacheKey, splice.segment, System.currentTimeMillis())) {
+                        persistSkipCache()
+                    }
+                    if (maybeSkipAd()) return@onCopyAd
+                }
                 val shared = sharedAdCache.findMatch(keys, System.currentTimeMillis())
                 val start = shared?.anchor(segment.startMs) ?: segment.startMs
                 val candidate = AdSegment(start, segment.endMs)
@@ -1434,6 +1452,14 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val position = manager.currentPosition
         if (manager.isPlaying && state.value.adMarkStart == null) {
             val manual = manualAds.firstOrNull { position in it.startMs until it.endMs && !adTimeline.isConsumed(it) }
+            val hlsOpening = confirmedHlsOpening
+            val hlsSegment = adTimeline.automaticOpening(hlsOpening?.segment, position, !autoDetectOff, contentSkipUndone)
+            if (manual == null && hlsOpening != null && hlsSegment != null && hlsSegment.endMs <= manager.duration) {
+                adPerformance?.detected("hls-opening", 1)
+                skipAd(hlsSegment, position)
+                lastSkippedHlsOpeningKey = hlsOpening.cacheKey
+                return true
+            }
             val opening = adTimeline.automaticOpening(reusableOpening, position, !autoDetectOff, contentSkipUndone)
             if (manual == null && opening != null && opening.endMs <= manager.duration &&
                 canCaptureAdFrame() && adFrameVisible?.invoke() == true &&
@@ -1621,6 +1647,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val position = adSkipUndo ?: return
         skipSeekTarget = null
         var changed = false
+        lastSkippedHlsOpeningKey?.let { key ->
+            adSkipCache.forget(key, position)
+            confirmedHlsOpening = null
+            persistSkipCache()
+        }
         if (lastSkippedSignature.isNotEmpty()) {
             sharedAdCache.forget(lastSkippedSignature)
             persistSharedAdCache()
@@ -1654,6 +1685,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         adSkipNotice?.cancel()
         adSkipNotice = null
         adSkipUndo = null
+        lastSkippedHlsOpeningKey = null
         mutableState.update { it.copy(canUndoAdSkip = false) }
     }
 

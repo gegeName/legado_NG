@@ -1,13 +1,23 @@
 package io.legado.features.adskip
 
+import java.net.URI
+import java.security.MessageDigest
 import java.time.Instant
 
 /** The segment boundaries supplied by the actual HLS media playlist used for playback. */
-data class HlsAdSegment(val startMs: Long, val endMs: Long, val uri: String)
+data class HlsAdSegment(
+    val startMs: Long,
+    val endMs: Long,
+    val uri: String,
+    val openingResource: String? = null,
+)
+
+data class HlsOpeningSplice(val segment: AdSegment, val cacheKey: String)
 
 data class HlsAdBreaks(
     val confirmed: List<AdSegment> = emptyList(),
     val suspected: List<AdSegment> = emptyList(),
+    val openingSplice: HlsOpeningSplice? = null,
 )
 
 object HlsAdDetector {
@@ -112,7 +122,36 @@ object HlsAdDetector {
             (candidate.startMs > 0 || candidate.endMs < duration) &&
                 verified.none { it.startMs < candidate.endMs && candidate.startMs < it.endMs }
         }
-        return HlsAdBreaks(verified, candidates)
+        val openingSplice = openingSplice(segments, discontinuities.minOrNull())
+        return HlsAdBreaks(verified, candidates, openingSplice)
+    }
+
+    /** A splice gives a precise endpoint. Its prefix still needs independent ad evidence. */
+    private fun openingSplice(segments: List<HlsAdSegment>, end: Long?): HlsOpeningSplice? {
+        if (end == null || end !in 5_000L..ContentAdDetector.MAX_AD_MS) return null
+        val opening = segments.takeWhile { it.startMs < end }
+        if (opening.size < 2 || opening.first().startMs != 0L || opening.last().endMs != end ||
+            !opening.zipWithNext().all { (first, next) -> first.endMs == next.startMs }) return null
+        val urls = opening.map { it.openingResource ?: return null }
+        if (urls.toSet().size != urls.size) return null
+        val directory = resourceDirectory(urls.first()) ?: return null
+        if (urls.any { resourceDirectory(it) != directory }) return null
+        val next = segments.getOrNull(opening.size)?.takeIf { it.startMs == end } ?: return null
+        val contentDirectory = next.openingResource?.let(::resourceDirectory) ?: return null
+        if (contentDirectory == directory) return null
+        val prefix = opening.zip(urls).joinToString("\n") { (segment, url) ->
+            "${segment.endMs - segment.startMs}:$url"
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(prefix.toByteArray())
+        val key = digest.joinToString("") { "%02x".format(it) }
+        return HlsOpeningSplice(AdSegment(0L, end), "hls-opening:$key")
+    }
+
+    private fun resourceDirectory(address: String): String? {
+        val uri = runCatching { URI(address) }.getOrNull() ?: return null
+        val path = uri.rawPath?.substringBeforeLast('/') ?: return null
+        if (uri.scheme !in setOf("http", "https") || uri.host == null || path.isEmpty()) return null
+        return "${uri.scheme}://${uri.rawAuthority}$path"
     }
 
     private fun addUnpairedCue(cue: Cue, duration: Long, suspected: MutableList<AdSegment>) {
