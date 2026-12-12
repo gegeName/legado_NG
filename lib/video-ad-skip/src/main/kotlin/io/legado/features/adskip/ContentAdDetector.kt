@@ -104,9 +104,54 @@ object ContentAdDetector {
         val candidates = findAdEndCandidates(startMs, pictures, audio)
         if (hintMs != null) {
             return candidates.lastOrNull { it > hintMs && it - hintMs <= HINT_WINDOW_MS }
+                ?: findDirectCutAfterHint(startMs, pictures, hintMs)
         }
-        return candidates.firstOrNull()
+        return candidates.firstOrNull() ?: findDirectCutFromStart(startMs, pictures)
     }
+
+    /**
+     * 无黑场、无静音的「广告视频 → 正片」硬切：广告段签名持续变化，切点之后进入一段
+     * 稳定的新画面。只取起点（或文案下界）之后、离下界不超过 [HINT_WINDOW_MS] 的第一个
+     * 这种切换，避免把广告内部频繁切镜当成终点。
+     */
+    private fun findDirectCutAfterHint(startMs: Long, pictures: List<Picture>, hintMs: Long): Long? =
+        findDirectCut(startMs, pictures, maxOf(startMs, hintMs), limitWindow = true)
+
+    private fun findDirectCutFromStart(startMs: Long, pictures: List<Picture>): Long? =
+        findDirectCut(startMs, pictures, startMs, limitWindow = false)
+
+    private fun findDirectCut(
+        startMs: Long,
+        pictures: List<Picture>,
+        afterMs: Long,
+        limitWindow: Boolean,
+    ): Long? {
+        val timeline = pictures.asSequence()
+            .filter { it.positionMs >= afterMs }
+            .sortedBy { it.positionMs }.toList()
+        // 切点后要看到至少 3 帧稳定画面，才能把「一次切换」和「广告内部抖动」区分开。
+        for (i in 1..timeline.size - 4) {
+            val prev = timeline[i - 1]
+            val next = timeline[i]
+            if (next.positionMs - prev.positionMs !in 1..650) continue
+            if (prev.black || next.black) continue
+            val diff = (prev.signature xor next.signature).countOneBits()
+            if (diff < 28) continue
+            val after = timeline.drop(i + 1).take(3)
+            if (after.size < 3) continue
+            if (after.zipWithNext().any { (a, b) -> b.positionMs - a.positionMs !in 1..650 }) continue
+            // 后续画面彼此接近（稳定），且明显不同于切点前的广告画面。
+            if (after.zipWithNext().any { (a, b) -> (a.signature xor b.signature).countOneBits() >= 12 }) continue
+            if (after.any { (it.signature xor prev.signature).countOneBits() < 28 }) continue
+            val end = next.positionMs
+            if (end - startMs !in MIN_AD_MS..MAX_AD_MS) continue
+            if (limitWindow && end - afterMs > HINT_WINDOW_MS) continue
+            return end
+        }
+        return null
+    }
+
+
 
     /**
      * 只有视觉/音频/缓存给出的 [strongEnd] 能作为跳转终点；[lowerBoundMs] 只是文案消失

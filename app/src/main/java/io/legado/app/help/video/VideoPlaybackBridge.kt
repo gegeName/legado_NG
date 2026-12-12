@@ -86,6 +86,15 @@ data class VideoPlaybackState(
 object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     /** 跳过后的决策冷却：给各检测源留出收敛时间，避免同一广告被多次跳转。 */
     private const val SKIP_DECISION_COOLDOWN_MS = 2_000L
+    /** 文案消失后再给视觉转场一点确认时间；超时就收起「正在定位」并跳到安全落点。 */
+    private const val COPY_END_GRACE_MS = 6_000L
+    /**
+     * 挂起跳过的最长挂钟时间。无论播放位置是否推进、是否找到终点，到点必须收起提示。
+     * 这是 loading 不会挂在正片上的最后保险。
+     */
+    private const val SKIP_LOCATE_WALL_TIMEOUT_MS = 12_000L
+    /** 广告已经播过这个安全落点后，就只收起提示，绝不再向前 seek。 */
+    private const val AD_SETTLED_TAIL_MS = 1_500L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(VideoPlaybackState(
@@ -1288,61 +1297,92 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
 
     /**
-     * 挂起跳过：持续找精确终点——预扫/实时画面转场谁先到就用谁；文案消失只作为下界，
-     * 不再把 24s 这种「文案消失但广告仍在继续」的时间点当成终点。观察覆盖到最大广告
-     * 窗口；窗口内确实拿不到强证据才向前多跳几秒（可撤销）。
+     * 挂起跳过：找精确终点（预扫/实时画面/缓存/文案下界）一次性跳到正片。
+     *
+     * 提示的生命周期由两条独立保险控制，任何一条命中都立即收起，绝不挂在正片上：
+     * 1. 广告其实已经播过去了（当前位置越过终点或文案下界）——只收提示，不向前 seek；
+     * 2. [SKIP_LOCATE_WALL_TIMEOUT_MS] 挂钟预算耗尽——不管播放位置是否推进都收提示。
+     * 这样即使广告和正片之间没有黑屏转场、终点找不到，也不会出现「正片出来了还在转圈」。
      */
     private fun armCopySkipWatchdog(startMs: Long) {
         if (copySkipWatchdog?.isActive == true) return
         val session = manager.adSession
-        val deadline = minOf(startMs + ContentAdDetector.MAX_AD_MS, manager.duration)
+        val wallDeadline = SystemClock.elapsedRealtime() + SKIP_LOCATE_WALL_TIMEOUT_MS
         copySkipWatchdog = scope.launch {
-            for (attempt in 0 until 160) {
-                if (!isActive || !pendingCopySkip || pendingCopyStart != startMs) return@launch
+            while (isActive) {
+                if (!pendingCopySkip || pendingCopyStart != startMs) return@launch
                 if (manager.adSession !== session) {
                     clearPendingCopySkip()
                     return@launch
                 }
-                if (manager.currentPosition >= deadline) break
-                strongCopyEnd(startMs)?.let { end ->
-                    if (end > manager.currentPosition) {
-                        finishCopySkip(startMs, end)
-                        return@launch
-                    }
+                val position = manager.currentPosition
+                val lowerBound = copyLowerBound?.takeIf { copyLowerBoundStart == startMs }
+                val strong = strongCopyEnd(startMs)
+
+                // 保险 1：终点已经播过去、或文案下界已过落版宽限期 → 广告自然结束，只收提示。
+                // 文案消失后常有几秒落版，因此下界要加宽限期再判「已播过」；宁可让广告尾巴
+                // 自然播完，也不能在正片里还往前 seek 或一直转圈。
+                val settledAt = strong?.minus(AD_SETTLED_TAIL_MS)
+                    ?: lowerBound?.plus(COPY_END_GRACE_MS)?.minus(AD_SETTLED_TAIL_MS)
+                if (settledAt != null && position >= settledAt) {
+                    adPerformance?.detected("copy-end-already-passed", 1)
+                    clearPendingCopySkip()
+                    return@launch
+                }
+                // 保险 2：挂钟预算耗尽，覆盖暂停/缓冲/拖动导致 position 不推进的情况。
+                if (SystemClock.elapsedRealtime() >= wallDeadline) {
+                    settleLocateTimeout(startMs, position, lowerBound)
+                    return@launch
+                }
+
+                if (strong != null && strong > position) {
+                    finishCopySkip(startMs, strong)
+                    return@launch
                 }
                 val audio = manager.adAudioSnapshot()?.second.orEmpty()
-                val pictures = playbackPictures
-                val hint = if (copyLowerBoundStart == startMs) copyLowerBound else null
                 val visualEnd = withContext(Dispatchers.Default) {
-                    ContentAdDetector.findAdEnd(startMs, pictures, audio, hintMs = hint)
+                    ContentAdDetector.findAdEnd(
+                        startMs, playbackPictures, audio,
+                        hintMs = if (copyLowerBoundStart == startMs) copyLowerBound else null,
+                    )
                 }
                 if (visualEnd != null && visualEnd - startMs in 5_000..ContentAdDetector.MAX_AD_MS) {
-                    val merged = ContentAdDetector.reconcileEnd(visualEnd, hint)
-                    if (merged != null && merged > manager.currentPosition) {
-                        copyAdEnd = merged
-                        copyEndStart = startMs
-                        copySuspicions = listOf(AdSegment(startMs, merged))
-                        adPerformance?.detected("copy-watch-end", 1)
-                        rebuildAdTimeline()
-                        finishCopySkip(startMs, merged)
+                    val merged = ContentAdDetector.reconcileEnd(visualEnd, lowerBound)
+                    if (merged != null) {
+                        if (merged > position + AD_SETTLED_TAIL_MS) {
+                            copyAdEnd = merged
+                            copyEndStart = startMs
+                            copySuspicions = listOf(AdSegment(startMs, merged))
+                            adPerformance?.detected("copy-watch-end", 1)
+                            rebuildAdTimeline()
+                            finishCopySkip(startMs, merged)
+                        } else {
+                            // 找到的终点已经在身后：广告自然播完了，收提示即可。
+                            adPerformance?.detected("copy-visual-passed", 1)
+                            clearPendingCopySkip()
+                        }
                         return@launch
                     }
                 }
                 if (copyBoundaryJob?.isActive != true) refineCopyAdEnd(startMs)
                 delay(300L.milliseconds)
             }
-            if (!pendingCopySkip || pendingCopyStart != startMs) return@launch
-            adPerformance?.detected("copy-end-timeout", 1)
-            val position = manager.currentPosition
-            val tail = copyAdEnd?.takeIf { copyEndStart == startMs }
-                ?: copyLowerBound?.takeIf { copyLowerBoundStart == startMs }
-                ?: position
-            val end = maxOf(tail, position + 5_000L).coerceAtMost(manager.duration)
-            clearPendingCopySkip()
-            if (end > position) {
-                skippedSuspicions += AdSegment(startMs, end)
-                skipAd(AdSegment(startMs, end), position, remember = true)
-            }
+        }
+    }
+
+    /** 挂钟预算耗尽：有可信落点且仍在广告内才跳（可撤销），否则只收提示不 seek。 */
+    private fun settleLocateTimeout(startMs: Long, position: Long, lowerBound: Long?) {
+        if (!pendingCopySkip || pendingCopyStart != startMs) return
+        adPerformance?.detected("copy-locate-timeout", 1)
+        copyBoundaryJob?.cancel()
+        copyBoundaryJob = null
+        val target = (copyAdEnd?.takeIf { copyEndStart == startMs }
+            ?: lowerBound?.plus(COPY_END_GRACE_MS))
+            ?.coerceAtMost(manager.duration)
+        clearPendingCopySkip()
+        if (target != null && target > position + AD_SETTLED_TAIL_MS) {
+            skippedSuspicions += AdSegment(startMs, target)
+            skipAd(AdSegment(startMs, target), position, remember = true)
         }
     }
 
@@ -1350,6 +1390,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private fun finishCopySkip(startMs: Long, end: Long) {
         copySkipWatchdog?.cancel()
         copySkipWatchdog = null
+        copyBoundaryJob?.cancel()
+        copyBoundaryJob = null
         if (!pendingCopySkip || pendingCopyStart != startMs) return
         clearPendingCopySkip()
         val position = manager.currentPosition
