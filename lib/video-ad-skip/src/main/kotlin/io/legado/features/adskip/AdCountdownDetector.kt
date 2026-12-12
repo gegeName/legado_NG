@@ -86,7 +86,7 @@ class AdCountdownDetector(private var params: AdDetectionParams = AdDetectionPar
         if (first == null || elapsed !in 700..7_000 || seconds >= first.seconds ||
             abs(elapsed - (first.seconds - seconds) * 1_000L) > params.pairingToleranceMs) return null
 
-        val remainingMs = (seconds - 1) * 1_000L
+        val remainingMs = seconds * 1_000L
         if (positionMs < 0 || positionMs >= durationMs - remainingMs || remainingMs < 2_000) return null
         reset()
         return AdSegment(positionMs, positionMs + remainingMs)

@@ -91,9 +91,9 @@ object ContentAdDetector {
      * 这里只找起点之后的「广告 → 正片」转场：广告片尾黑场（主判据），
      * 或静音结束后伴随明显场景切换（辅佐）。边界必须离起点 5~45 秒，避免抓到正片里的黑场。
      *
-     * [hintMs] 是文案从画面消失的时间（下界，不是终点）：博彩广告常在文案消失后还放几秒
-     * 二维码/落版，若只取起点后第一个转场，会把广告内部切镜当成结束。传入 hint 后优先取
-     * **晚于 hint 且不超过 8 秒** 的转场；没有 hint 时保持原来的「第一个转场」行为。
+     * [hintMs] 是文案从画面消失的时间，只是**下界**，不是终点：文案消失后仍可能是一段
+     * 没有切镜的视频广告。有 hint 时只接受严格晚于 hint 的视觉边界，并取窗口内最后一个
+     * 可靠边界；找不到就返回 null，绝不再回退到 hint 之前的内部切镜。
      */
     fun findAdEnd(
         startMs: Long,
@@ -102,22 +102,22 @@ object ContentAdDetector {
         hintMs: Long? = null,
     ): Long? {
         val candidates = findAdEndCandidates(startMs, pictures, audio)
-        if (candidates.isEmpty()) return null
         if (hintMs != null) {
-            candidates.firstOrNull { it > hintMs && it - hintMs <= HINT_WINDOW_MS }?.let { return it }
+            return candidates.lastOrNull { it > hintMs && it - hintMs <= HINT_WINDOW_MS }
         }
-        return candidates.first()
+        return candidates.firstOrNull()
     }
 
     /**
-     * 视觉转场与文案消失时间都是广告结束的下界。两者接近时取更晚者，差得太多说明其中
-     * 一个抓错了（例如内部切镜），此时以视觉转场为准。
+     * 只有视觉/音频/缓存给出的 [strongEnd] 能作为跳转终点；[lowerBoundMs] 只是文案消失
+     * 这类下界信号，只能用来否决早于它的视觉边界，绝不能被提升成终点。
      */
-    fun reconcileEnd(strongEnd: Long?, hintEnd: Long?, maxGapMs: Long = 10_000L): Long? = when {
-        strongEnd == null -> hintEnd
-        hintEnd == null -> strongEnd
-        abs(strongEnd - hintEnd) <= maxGapMs -> maxOf(strongEnd, hintEnd)
-        else -> strongEnd
+    fun reconcileEnd(
+        strongEnd: Long?, lowerBoundMs: Long?, toleranceMs: Long = 1_000L,
+    ): Long? {
+        val strong = strongEnd ?: return null
+        val lowerBound = lowerBoundMs ?: return strong
+        return if (lowerBound <= strong + toleranceMs) strong else null
     }
 
     private fun findAdEndCandidates(startMs: Long, pictures: List<Picture>, audio: Map<Long, Int>): List<Long> {
@@ -159,11 +159,12 @@ object ContentAdDetector {
             val adSignature = timeline[i - 2].signature
             if ((adSignature xor prev.signature).countOneBits() >= 12) continue
             if ((prev.signature xor next.signature).countOneBits() < 20) continue
-            val after = timeline.drop(i + 1).take(2)
-            if (after.size < 2) continue
-            if (after[0].positionMs - next.positionMs !in 1..650 ||
-                after[1].positionMs - after[0].positionMs !in 1..650) continue
+            val after = timeline.drop(i + 1).take(3)
+            if (after.size < 3) continue
+            if (after[0].positionMs - next.positionMs !in 1..650) continue
+            if (after.zipWithNext().any { (a, b) -> b.positionMs - a.positionMs !in 1..650 }) continue
             if (after.any { (it.signature xor adSignature).countOneBits() < 20 }) continue
+            if (after.zipWithNext().none { (a, b) -> (a.signature xor b.signature).countOneBits() >= 10 }) continue
             val end = next.positionMs
             if (end - startMs in MIN_AD_MS..MAX_AD_MS) found += end + EDGE_MS
         }
