@@ -818,8 +818,15 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             frameAdScanner.reset()
             resetCopyAd()
             frameAds = emptyList()
-            rebuildAdTimeline()
+            previewMatches = emptyList()
+            playbackMatches = emptyList()
+            previewSuspicions = emptyList()
+            playbackSuspicions = emptyList()
+            setSuspectedAd(null)
+        } else {
+            loadCachedAdSegments()
         }
+        rebuildAdTimeline()
         onTimelineChanged()
     }
 
@@ -831,6 +838,10 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             adLearningJob?.cancel()
             clearPlaybackSamples()
             clearAdPreview()
+            previewMatches = emptyList()
+            playbackMatches = emptyList()
+            rebuildAdTimeline()
+            setSuspectedAd(null)
         }
     }
 
@@ -1428,6 +1439,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
 
     private fun maybeSkipAd(): Boolean {
+        val autoDetectOff = !state.value.detectAds
+        if (autoDetectOff) setSuspectedAd(null)
         if (!state.value.prepared || !manager.canSeek || manager.isLive || manager.duration <= 0) {
             setSuspectedAd(null)
             return false
@@ -1438,14 +1451,13 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         val position = manager.currentPosition
         if (manager.isPlaying && state.value.adMarkStart == null) {
-            // 只查看不消费：消费必须由 skipAd 在真正 seek 之后按完整区间进行，
-            // 否则同一广告被延长后换了个 AdSegment 值，就又能触发第二次跳转。
             val segment = adTimeline.peekSegmentAt(position)
-            if (segment != null) {
+            if (segment != null && (!autoDetectOff || manualAds.any { it == segment })) {
                 skipAd(segment, position)
                 return true
             }
         }
+        if (autoDetectOff) return false
         val candidate = (copySuspicions + detectedAds.suspected + previewSuspicions + playbackSuspicions).firstOrNull {
             state.value.adMarkStart == null && position >= it.startMs && position < it.endMs && it !in skippedSuspicions
         }
@@ -1533,7 +1545,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     /** 当前片源就绪后，从缓存读出区间注入时间线，实现零检测直接跳过。 */
     private fun loadCachedAdSegments() {
         val key = currentSkipCacheKey
-        cachedAdSegments = if (contentSkipUndone || key == null) {
+        cachedAdSegments = if (!state.value.detectAds || contentSkipUndone || key == null) {
             emptyList()
         } else {
             adSkipCache.segmentsFor(key, manager.duration, System.currentTimeMillis())
@@ -1564,6 +1576,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private fun skipAd(
         segment: AdSegment, position: Long, remember: Boolean = false, force: Boolean = false,
     ) {
+        if (!state.value.detectAds && !force && !manualAds.any { it == segment }) return
         if (!force && skipDecisionBlocked()) return
         if (!force && adTimeline.isConsumed(segment)) return
         val covering = adTimeline.peekSegmentAt(position)
