@@ -117,13 +117,23 @@ internal class ScrubPreviewPlayer {
     /** UI 的 TextureView 就绪/销毁时调用。Surface 延迟就绪时补一次 seek 立刻出帧。 */
     fun setSurface(value: Surface?) {
         if (surface === value) return
+        val hadSurface = surface != null
         surface = value
         if (value == null) {
             player?.clearVideoSurface()
+            markNotRendered()
             return
         }
+        // 重新绑定 Surface 后必须等新帧真正画出，否则 UI 会误以为已有画面而露出黑框。
+        if (!hadSurface) markNotRendered()
         player?.setVideoSurface(value)
-        if (prepared) player?.seekTo(lastSeek.coerceAtLeast(0))
+        if (prepared && lastSeek >= 0L) player?.seekTo(lastSeek)
+    }
+
+    private fun markNotRendered() {
+        if (!rendered) return
+        rendered = false
+        onRendered?.invoke(false)
     }
 
     private var lastSeek = -1L
@@ -155,6 +165,7 @@ internal class ScrubPreviewPlayer {
     fun detachSurface() {
         player?.clearVideoSurface()
         surface = null
+        markNotRendered()
     }
 
     fun releasePlayer() {

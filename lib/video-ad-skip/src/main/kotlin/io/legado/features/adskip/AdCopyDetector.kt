@@ -11,7 +11,12 @@ package io.legado.features.adskip
  * 交给调用方（VideoFrameAdScanner）结合播放位置决定，便于单独测试与调档。
  */
 class AdCopyDetector {
-    data class Match(val score: Int, val label: String)
+    /**
+     * @param keys stable, content-derived signatures for cross-source reuse: a `d:` domain and
+     *   `w:` business words. Sorted/deduped so that the same ad on a different film produces the
+     *   same keys regardless of OCR word order. Default keeps existing constructor callers valid.
+     */
+    data class Match(val score: Int, val label: String, val keys: Set<String> = emptySet())
 
     // 博彩/推广业务词：正片字幕几乎不会出现，单条即为强证据。
     private val strong = Regex(
@@ -57,6 +62,16 @@ class AdCopyDetector {
         if (score < minScore) return null
 
         val label = (strongHits + listOfNotNull(urlHit, promoHit)).take(3).joinToString(" / ")
-        return Match(score, label)
+        return Match(score, label, signatureKeys(strongHits, urlHit))
+    }
+
+    /**
+     * Content signatures that survive OCR jitter and translate across films. The domain is the
+     * strongest anchor (a specific gambling site is repeated verbatim); business words are the
+     * fallback. Normalized to lowercase so casing differences in OCR do not split an identity.
+     */
+    private fun signatureKeys(strongHits: List<String>, urlHit: String?): Set<String> = buildSet {
+        urlHit?.let { add("d:${it.lowercase()}") }
+        strongHits.forEach { add("w:${it.lowercase()}") }
     }
 }

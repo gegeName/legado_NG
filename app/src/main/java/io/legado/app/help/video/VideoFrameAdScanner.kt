@@ -31,12 +31,14 @@ internal class VideoFrameAdScanner {
     private var copyStart = 0L
     private var copyEnd = 0L
     private var copyActive = false
+    // 整个广告会话内累积的内容签名（域名 + 业务词）。记录超集，下游帧数少时也能命中。
+    private val copyKeys = linkedSetOf<String>()
 
     fun inspect(
         positionMs: Long, durationMs: Long, capture: (Int) -> Bitmap?,
         onPicture: ((ContentAdDetector.Picture) -> Unit)?,
         onAd: (AdSegment) -> Unit,
-        onCopyAd: ((AdSegment) -> Unit)? = null,
+        onCopyAd: ((AdSegment, Set<String>) -> Unit)? = null,
         onCopyAdEnd: ((Long) -> Unit)? = null,
     ) {
         sampling = true
@@ -94,7 +96,7 @@ internal class VideoFrameAdScanner {
      */
     private fun inspectCopy(
         positionMs: Long, lines: List<String>,
-        onCopyAd: (AdSegment) -> Unit, onCopyAdEnd: ((Long) -> Unit)?,
+        onCopyAd: (AdSegment, Set<String>) -> Unit, onCopyAdEnd: ((Long) -> Unit)?,
     ) {
         val match = copyDetector.inspect(lines, params.copyMinScore, params.copyRequireStrong)
         if (match == null) {
@@ -105,10 +107,13 @@ internal class VideoFrameAdScanner {
             }
             return
         }
+        copyKeys += match.keys
         if (!copyActive) {
             if (copyHits == 0 || positionMs - copyLastAt > params.copyConfirmGapMs * 3) {
                 copyHits = 1
                 copyFirstAt = positionMs
+                copyKeys.clear()
+                copyKeys += match.keys
             } else if (positionMs - copyLastAt >= params.copyConfirmGapMs) {
                 copyHits++
             }
@@ -117,13 +122,13 @@ internal class VideoFrameAdScanner {
             copyActive = true
             copyStart = if (copyFirstAt <= 10_000L) 0L else copyFirstAt
             copyEnd = positionMs + COPY_TAIL_MS
-            onCopyAd(AdSegment(copyStart, copyEnd))
+            onCopyAd(AdSegment(copyStart, copyEnd), copyKeys.toSet())
             return
         }
         val proposed = positionMs + COPY_TAIL_MS
         if (proposed - copyEnd >= 800L) {
             copyEnd = proposed
-            onCopyAd(AdSegment(copyStart, copyEnd))
+            onCopyAd(AdSegment(copyStart, copyEnd), copyKeys.toSet())
         }
         copyLastAt = positionMs
     }
@@ -152,6 +157,7 @@ internal class VideoFrameAdScanner {
         nextSampleAt = SystemClock.elapsedRealtime() + 200L
         copyHits = 0
         copyActive = false
+        copyKeys.clear()
         detector.reset()
     }
 

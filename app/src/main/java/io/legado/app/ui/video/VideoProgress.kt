@@ -171,7 +171,6 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 val bitmap = preview.bitmap.takeIf { framePreviewEnabled && preview.revision == state.mediaRevision }
                 val scrubReady by VideoPlaybackBridge.scrubPreviewReady.collectAsState()
                 val frameRendered by VideoPlaybackBridge.scrubFrameRendered.collectAsState()
-                val showFrameBox = framePreviewEnabled
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
                 val offset = ((maxWidth - trackInset * 2) * (progress - .5f))
@@ -181,7 +180,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                         Modifier.offset(x = offset, y = (-36).dp)
                             .wrapContentSize(Alignment.BottomCenter, unbounded = true)
                             .width(previewWidth)
-                            .then(if (!showFrameBox) Modifier else Modifier.height(
+                            .then(if (!framePreviewEnabled) Modifier else Modifier.height(
                                 (previewWidth / state.aspect.coerceIn(9f / 16f, 16f / 9f)).coerceAtMost(96.dp),
                             ))
                             .clip(RoundedCornerShape(6.dp))
