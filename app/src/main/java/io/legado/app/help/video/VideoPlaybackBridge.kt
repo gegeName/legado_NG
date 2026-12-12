@@ -1098,7 +1098,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val position = manager.currentPosition
         val duration = manager.duration
         if (frameAds.any { position >= it.startMs && position < it.endMs }) return
-        val onPicture: ((ContentAdDetector.Picture) -> Unit)? = if (state.value.previewAds) { picture ->
+        val collectPictures = state.value.previewAds || pendingCopySkip || copySuspicions.isNotEmpty()
+        val onPicture: ((ContentAdDetector.Picture) -> Unit)? = if (collectPictures) { picture ->
             playbackPictures = (playbackPictures.filter { it.positionMs != picture.positionMs } + picture).takeLast(120)
         } else null
         frameAdScanner.inspect(position, duration, capture, onPicture,
@@ -1281,7 +1282,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         if (copySkipWatchdog?.isActive == true) return
         val session = manager.adSession
         copySkipWatchdog = scope.launch {
-            repeat(24) {
+            repeat(48) {
                 if (!isActive || !pendingCopySkip || pendingCopyStart != startMs) return@launch
                 if (manager.adSession !== session) {
                     clearPendingCopySkip()
@@ -1293,26 +1294,24 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                         return@launch
                     }
                 }
-                if (copyBoundaryJob?.isActive != true && strongCopyEnd(startMs) == null) {
-                    val audio = manager.adAudioSnapshot()?.second.orEmpty()
-                    val pictures = playbackPictures
-                    val hint = if (copyEndStart == startMs) copyObservedEnd else null
-                    val visualEnd = withContext(Dispatchers.Default) {
-                        ContentAdDetector.findAdEnd(startMs, pictures, audio, hintMs = hint)
-                    }
-                    if (visualEnd != null && visualEnd - startMs in 5_000..ContentAdDetector.MAX_AD_MS) {
-                        val merged = checkNotNull(ContentAdDetector.reconcileEnd(visualEnd, hint))
-                        copyAdEnd = merged
-                        copyEndStart = startMs
-                        copySuspicions = listOf(AdSegment(startMs, merged))
-                        adPerformance?.detected("copy-watch-end", 1)
-                        rebuildAdTimeline()
-                        finishCopySkip(startMs, merged)
-                        return@launch
-                    }
-                    refineCopyAdEnd(startMs)
+                val audio = manager.adAudioSnapshot()?.second.orEmpty()
+                val pictures = playbackPictures
+                val hint = if (copyEndStart == startMs) copyObservedEnd else null
+                val visualEnd = withContext(Dispatchers.Default) {
+                    ContentAdDetector.findAdEnd(startMs, pictures, audio, hintMs = hint)
                 }
-                delay(600L)
+                if (visualEnd != null && visualEnd - startMs in 5_000..ContentAdDetector.MAX_AD_MS) {
+                    val merged = checkNotNull(ContentAdDetector.reconcileEnd(visualEnd, hint))
+                    copyAdEnd = merged
+                    copyEndStart = startMs
+                    copySuspicions = listOf(AdSegment(startMs, merged))
+                    adPerformance?.detected("copy-watch-end", 1)
+                    rebuildAdTimeline()
+                    finishCopySkip(startMs, merged)
+                    return@launch
+                }
+                if (copyBoundaryJob?.isActive != true) refineCopyAdEnd(startMs)
+                delay(300L.milliseconds)
             }
             if (!pendingCopySkip || pendingCopyStart != startMs) return@launch
             adPerformance?.detected("copy-end-timeout", 1)
