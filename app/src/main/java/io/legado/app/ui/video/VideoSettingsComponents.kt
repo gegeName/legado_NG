@@ -1,5 +1,6 @@
 package io.legado.app.ui.video
 
+import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,17 +43,20 @@ import io.legado.app.ui.design.components.compose.NgSwitchControlVariant
 import io.legado.app.ui.design.theme.NgTheme
 
 /** The header stays reachable while only the settings body scrolls. */
+@SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
 internal fun VideoSettingsPanel(
     onDismiss: () -> Unit,
     scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    val panelMaxHeight = (screenHeight * 0.8f).coerceAtMost(640.dp)
     BoxWithConstraints(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val availableHeight = maxHeight
+        val availableHeight = if (maxHeight.value.isFinite()) minOf(maxHeight, panelMaxHeight) else panelMaxHeight
         NgDialogSurface(Modifier.widthIn(max = 480.dp).heightIn(max = availableHeight)) {
             Column {
                 Row(
