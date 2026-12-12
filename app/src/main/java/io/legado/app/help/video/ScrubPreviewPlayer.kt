@@ -33,10 +33,14 @@ internal class ScrubPreviewPlayer {
     private var surface: Surface? = null
     private var prepared = false
     private var failed = false
+    private var rendered = false
     var onReadyChanged: ((Boolean) -> Unit)? = null
+    var onRendered: ((Boolean) -> Unit)? = null
 
     val hasSurface get() = surface != null
     val ready get() = player?.playbackState == Player.STATE_READY && prepared && !failed
+    /** 是否真的有帧画到 Surface 上。STATE_READY 不代表已经出帧，UI 用它决定何时撤掉占位图。 */
+    val frameRendered get() = rendered && !failed
 
     /**
      * 绑定数据源。同一 revision 且数据源未变时直接复用现有 player。
@@ -52,6 +56,9 @@ internal class ScrubPreviewPlayer {
         this.sourceKey = key
         this.prepared = false
         this.failed = false
+        this.rendered = false
+        this.lastSeek = -1L
+        onRendered?.invoke(false)
         build()
     }
 
@@ -69,20 +76,11 @@ internal class ScrubPreviewPlayer {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .setTrackTypeDisabled(C.TRACK_TYPE_METADATA, true)
             .build()
-        // 加速与精度的分工：
-        // - 两个 skip 开关只缩短 seek 的解码路径（同一 GoP 内前向 seek 不回关键帧、不 flush
-        //   解码器），最终渲染的仍是“目标帧”本身，不影响落点精度，是纯提速，必须开——
-        //   关掉它们就是上一轮“不跟手”的根因。
-        // - 真正会让画面与主播放器不一致的是分数容差：它让 seek 落在目标附近的时间点。
-        //   设 0.0 禁用容差，配合 bridge 里的 SeekParameters.EXACT，落点与主播放器的
-        //   EXACT seek 完全一致，画面自然对齐。
-        // 结论：skip 加速全开 + 零容差 + EXACT，同时拿到跟手与一致。
         created.scrubbingModeParameters = ScrubbingModeParameters.Builder()
             .setDisabledTrackTypes(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT, C.TRACK_TYPE_METADATA))
             .setShouldIncreaseCodecOperatingRate(true)
             .setAllowSkippingMediaCodecFlush(true)
             .setAllowSkippingKeyFrameReset(true)
-            // 禁用分数容差：只落到精确目标帧，与主播放器 EXACT seek 对齐。
             .setFractionalSeekTolerance(0.0, 0.0)
             .build()
         created.isScrubbingModeEnabled = true
@@ -92,12 +90,21 @@ internal class ScrubPreviewPlayer {
                 if (state == Player.STATE_READY) {
                     prepared = true
                     onReadyChanged?.invoke(true)
+                    if (surface != null && lastSeek >= 0L) created.seekTo(lastSeek)
                 }
+            }
+
+            override fun onRenderedFirstFrame() {
+                if (player !== created || rendered) return
+                rendered = true
+                onRendered?.invoke(true)
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== created) return
                 failed = true
+                onReadyChanged?.invoke(false)
+                onRendered?.invoke(false)
                 AppLog.put("小窗预览播放器出错: ${error.errorCode}")
             }
         })
@@ -109,20 +116,35 @@ internal class ScrubPreviewPlayer {
 
     /** UI 的 TextureView 就绪/销毁时调用。Surface 延迟就绪时补一次 seek 立刻出帧。 */
     fun setSurface(value: Surface?) {
+        if (surface === value) return
         surface = value
+        if (value == null) {
+            player?.clearVideoSurface()
+            return
+        }
         player?.setVideoSurface(value)
-        if (value != null && prepared && lastSeek >= 0L) player?.seekTo(lastSeek)
+        if (prepared) player?.seekTo(lastSeek.coerceAtLeast(0))
     }
 
     private var lastSeek = -1L
 
     /** 拖动到目标位置。scrubbing mode 下会跳过多余的关键帧回退，实时出帧。 */
     fun seekTo(positionMs: Long) {
-        val current = player ?: return
         val at = positionMs.coerceAtLeast(0)
         lastSeek = at
-        if (!prepared || failed) return
+        val current = player ?: return
+        if (!prepared || failed || surface == null) return
         current.seekTo(at)
+    }
+
+    /**
+     * 强制重新渲染当前帧。用于 Surface 刚绑定、或 seek 落到相同位置（Media3 对同位置
+     * seek 可能不做任何事）时，保证小窗一定有一帧画面。
+     */
+    fun refresh() {
+        val current = player ?: return
+        if (!prepared || failed || surface == null) return
+        if (rendered && lastSeek >= 0L) current.seekTo(lastSeek)
     }
 
     fun seekParameters(parameters: SeekParameters) {
@@ -148,8 +170,10 @@ internal class ScrubPreviewPlayer {
         surface = null
         prepared = false
         failed = false
+        rendered = false
         lastSeek = -1L
         onReadyChanged?.invoke(false)
+        onRendered?.invoke(false)
     }
 
     fun release() {

@@ -137,8 +137,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var scrubRevision: Int? = null
     private val mutableScrubReady = MutableStateFlow(false)
     val scrubPreviewReady = mutableScrubReady.asStateFlow()
+    private val mutableScrubRendered = MutableStateFlow(false)
+    val scrubFrameRendered = mutableScrubRendered.asStateFlow()
     init {
         scrubPlayer.onReadyChanged = { ready -> mutableScrubReady.value = ready }
+        scrubPlayer.onRendered = { rendered -> mutableScrubRendered.value = rendered }
     }
     private var cacheFillJob: Job? = null
     private var cacheFillTransfer: VideoDiskCache.FillTransfer? = null
@@ -246,6 +249,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             scrubRevision = revision
             scrubPlayer.seekTo(target)
             mutableScrubReady.value = scrubPlayer.ready
+            mutableScrubRendered.value = scrubPlayer.frameRendered
+            scrubPlayer.refresh()
         }
         framePreview.begin(revision, target)
     }
@@ -266,6 +271,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         if (state.value.mediaRevision != revision) return
         scrubPlayer.setSurface(surface)
+        mutableScrubRendered.value = scrubPlayer.frameRendered
+        scrubPlayer.refresh()
     }
 
     internal fun releaseScrubPreview() = scrubPlayer.release()
@@ -287,6 +294,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         framePreview.endScrub(revision)
         scrubPlayer.detachSurface()
         mutableScrubReady.value = false
+        mutableScrubRendered.value = false
     }
 
     internal fun cancelFramePreview(revision: Int? = null) {
@@ -294,6 +302,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         scrubPlayer.release()
         scrubRevision = null
         mutableScrubReady.value = false
+        mutableScrubRendered.value = false
     }
 
     fun resize(owner: Any, surface: Surface, width: Int, height: Int) {

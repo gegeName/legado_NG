@@ -170,6 +170,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
             if (showSeekPreview) {
                 val bitmap = preview.bitmap.takeIf { framePreviewEnabled && preview.revision == state.mediaRevision }
                 val scrubReady by VideoPlaybackBridge.scrubPreviewReady.collectAsState()
+                val frameRendered by VideoPlaybackBridge.scrubFrameRendered.collectAsState()
                 val showFrameBox = framePreviewEnabled
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
@@ -207,9 +208,12 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )
-                        } else if (bitmap != null) {
+                        }
+                        if (!frameRendered && bitmap != null) {
                             val image = remember(bitmap) { bitmap.asImageBitmap() }
                             Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        } else if (!frameRendered) {
+                            Text("加载预览…", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
                         }
                         Text(
                             if (!scrubReady && bitmap != null && preview.nearby) "${videoTime(position)} · 附近画面" else videoTime(position),
