@@ -1174,9 +1174,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             onCopyAdEnd = { end ->
                 reusableOpening = null
                 copyLowerBound = end
-                copySuspicions = copySuspicions.map { segment ->
-                    AdSegment(segment.startMs, minOf(end + 8_000L, manager.duration).coerceAtLeast(segment.endMs))
-                }
                 maybeSkipAd()
             },
             onCopyAdCancel = { resetCopyAd() },
@@ -1461,7 +1458,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         if (autoDetectOff) return false
         val reusable = reusableOpening?.endMs?.let { it in (position + 1_501L)..manager.duration } == true
-        val copyCandidates = if (state.value.previewAds && copySuspicions.isNotEmpty() &&
+        // 主体文案消失后只允许已发起的定位继续核验，不在正片上延长跳过按钮。
+        val copyCandidates = if (copyLowerBound == null && state.value.previewAds && copySuspicions.isNotEmpty() &&
             (reusable || manager.adPreviewMedia() != null)) copySuspicions else emptyList()
         val candidate = (copyCandidates + detectedAds.suspected + previewSuspicions + playbackSuspicions).firstOrNull {
             state.value.adMarkStart == null && position >= it.startMs && position < it.endMs && it !in skippedSuspicions &&

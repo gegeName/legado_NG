@@ -75,6 +75,51 @@ class AdCopyDetector {
         RegexOption.IGNORE_CASE,
     )
 
+    /** 实时识别与预扫共用。只让画面主体的推广文案参与评分和跨视频签名。 */
+    fun inspectFrame(lines: Iterable<PositionedLine>, minScore: Int, requireStrong: Boolean = true): Match? {
+        val central = lines.filter { line ->
+            line.centerX in 0.30f..0.70f && line.centerY in 0.28f..0.72f &&
+                line.width in 0.15f..1f && line.height in 0.04f..1f && !isCornerBadge(line)
+        }
+        inspectTitleCard(central, minScore)?.let { return it }
+        val body = central.filter { line ->
+            line.width >= 0.25f && line.height >= 0.07f &&
+                (strong.containsMatchIn(line.text) || weak.containsMatchIn(line.text) ||
+                    promo.containsMatchIn(line.text) || url.containsMatchIn(line.text))
+        }
+        val dominant = body.any { line ->
+            val business = strong.containsMatchIn(line.text) || (!requireStrong && weak.containsMatchIn(line.text))
+            business && (line.isHeadline() || body.any { other -> line.formsPanelWith(other) })
+        }
+        if (!dominant) return null
+        return inspect(body.map { it.text }, minScore, requireStrong)
+    }
+
+    // 弧形标题的外框可能与下方网址重叠。用两行的中心对齐关系确认，避免依赖小字口号。
+    private fun inspectTitleCard(lines: List<PositionedLine>, minScore: Int): Match? {
+        val title = lines.firstOrNull {
+            it.centerX in 0.38f..0.62f && it.width >= 0.40f && it.height >= 0.14f &&
+                !url.containsMatchIn(it.text) && strong.containsMatchIn(it.text)
+        } ?: return null
+        val domain = lines.filter {
+            it.centerY in 0.36f..0.66f && it.centerY - title.centerY in 0.08f..0.26f &&
+                kotlin.math.abs(it.centerX - title.centerX) <= 0.10f && it.height < title.height
+        }.map { it.text.trim().lowercase().replace('．', '.') }.filter(url::matches).distinct().singleOrNull()
+            ?: return null
+        val match = inspect(listOf(title.text, domain), minScore = 0) ?: return null
+        if (match.keys.count { it.startsWith("w:") } < 2) return null
+        // 两个不同强词与独立网址组成主体，额外的布局证据可通过保守档。
+        return match.copy(score = match.score + 2).takeIf { it.score >= minScore }
+    }
+
+    // 单行须是居中大字。多行须在纵向展开，不能把横幅拆出的多个识别框累加。
+    private fun PositionedLine.isHeadline() = width >= 0.50f && height >= 0.16f && centerY in 0.36f..0.64f
+
+    private fun PositionedLine.formsPanelWith(other: PositionedLine): Boolean =
+        kotlin.math.abs(centerY - other.centerY) >= 0.18f &&
+            (bottom <= other.top || other.bottom <= top) &&
+            maxOf(width, other.width) >= 0.45f && width * height + other.width * other.height >= 0.09f
+
     /**
      * @param minScore 命中阈值，由灵敏度档位给出。
      * @param requireStrong 是否必须包含一条 [strong] 业务词（保守/标准档为真）。

@@ -238,9 +238,8 @@ internal class Media3VideoEngine {
             .readTimeout(15, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
         val http = OkHttpDataSource.Factory(client).setDefaultRequestProperties(headers.orEmpty())
         val item = NgVideoBridge.mediaItem(url)
-        // 小窗预览数据源：与主播放器同源的 http factory（含鉴权头），本地 file/content 由 DefaultDataSource 兜底。
+        // 小窗预览数据源在 upstream（含磁盘缓存）构建后再赋值，保证 seek 命中缓存即出帧。
         scrubItem = item
-        scrubData = DefaultDataSource.Factory(appCtx, http)
         scrubKey = buildString {
             append(url)
             headers.orEmpty().toSortedMap(String.CASE_INSENSITIVE_ORDER).forEach { (name, value) ->
@@ -284,6 +283,8 @@ internal class Media3VideoEngine {
                 }
             }
         } else http
+        // 小窗预览复用主播放器的 upstream（含磁盘缓存），与重构前一致；本地 file/content 由 DefaultDataSource 兜底。
+        scrubData = DefaultDataSource.Factory(appCtx, upstream)
         val segments = AdPreviewSegments().also { adSegments = it }
         val observed = DataSource.Factory { segments.observe(upstream.createDataSource()) }
         networkBytes = if (AppConfig.recordLog) VideoNetworkBytes() else null

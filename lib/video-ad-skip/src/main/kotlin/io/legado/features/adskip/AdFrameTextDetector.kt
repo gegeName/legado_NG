@@ -45,7 +45,7 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
         onCopyAdEnd: ((Long) -> Unit)? = null,
         onCopyAdCancel: (() -> Unit)? = null,
     ): AdSegment? {
-        val body = mutableListOf<String>()
+        val body = mutableListOf<AdCopyDetector.PositionedLine>()
         val labels = List(5) { mutableListOf<String>() }
         for (block in blocks) {
             var previous: String? = null
@@ -53,7 +53,7 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
             for (line in block) {
                 val quadrant = (if (line.centerY < 0.5f) 0 else 2) + (if (line.centerX < 0.5f) 0 else 1)
                 val region = if (isBadge(line, quadrant)) quadrant else 4
-                if (region == 4) body += line.text
+                if (region == 4) body += line
                 labels[region] += line.text
                 if (lastRegion == region) labels[region] += "$previous ${line.text}"
                 previous = line.text
@@ -74,11 +74,11 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
      * 文案消失超过 1.5s 后封口，等待下一次机会。
      */
     private fun inspectCopy(
-        positionMs: Long, sampledAt: Long, copyLines: List<String>,
+        positionMs: Long, sampledAt: Long, copyLines: List<AdCopyDetector.PositionedLine>,
         onCopyAd: (AdSegment, Set<String>) -> Unit, onCopyAdEnd: ((Long) -> Unit)?,
         onCopyAdCancel: (() -> Unit)? = null,
     ) {
-        val match = copyDetector.inspect(copyLines, params.copyMinScore, params.copyRequireStrong)
+        val match = copyDetector.inspectFrame(copyLines, params.copyMinScore, params.copyRequireStrong)
         if (match == null) {
             if (!copyActive) copyHits = 0
             if (copyActive && positionMs - copyLastAt >= COPY_END_GRACE_MS) {

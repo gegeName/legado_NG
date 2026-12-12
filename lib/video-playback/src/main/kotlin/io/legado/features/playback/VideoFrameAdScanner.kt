@@ -102,7 +102,9 @@ class VideoFrameAdScanner {
 internal fun Text.adTextBlocks(frameW: Float, frameH: Float): List<List<AdCopyDetector.PositionedLine>> =
     textBlocks.map { block ->
         block.lines.mapNotNull { line ->
-            val box = line.boundingBox ?: block.boundingBox ?: return@mapNotNull null
+            // 多行共用整块范围会把细横幅放大成主体文案。
+            val box = line.boundingBox ?: block.boundingBox?.takeIf { block.lines.size == 1 }
+                ?: return@mapNotNull null
             if (box.isEmpty) return@mapNotNull null
             AdCopyDetector.PositionedLine(
                 line.text, box.left / frameW, box.top / frameH, box.right / frameW, box.bottom / frameH,

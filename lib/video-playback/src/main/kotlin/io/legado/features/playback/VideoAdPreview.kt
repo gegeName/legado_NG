@@ -294,7 +294,7 @@ class VideoAdPreview(private val context: Context, private val performance: () -
                     try {
                         if (task.isSuccessful) {
                             val lines = task.result.adTextBlocks(bitmap.width.toFloat(), bitmap.height.toFloat())
-                            val visible = copy.inspect(copy.filterCornerText(lines.flatten()), 3) != null
+                            val visible = copy.inspectFrame(lines.flatten(), 3) != null
                             synchronized(readings) { readings[position] = visible }
                         }
                     } finally {
