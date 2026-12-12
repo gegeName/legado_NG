@@ -119,6 +119,23 @@ object ContentAdDetector {
             val end = next.positionMs
             if (end - startMs in MIN_AD_MS..MAX_AD_MS) return end
         }
+
+        for (i in 2 until timeline.size - 1) {
+            val prev = timeline[i - 1]
+            val next = timeline[i]
+            if (next.positionMs - prev.positionMs !in 1..650) continue
+            if (prev.black || next.black) continue
+            val adSignature = timeline[i - 2].signature
+            if ((adSignature xor prev.signature).countOneBits() >= 12) continue
+            if ((prev.signature xor next.signature).countOneBits() < 20) continue
+            val after = timeline.drop(i + 1).take(2)
+            if (after.size < 2) continue
+            if (after[0].positionMs - next.positionMs !in 1..650 ||
+                after[1].positionMs - after[0].positionMs !in 1..650) continue
+            if (after.any { (it.signature xor adSignature).countOneBits() < 20 }) continue
+            val end = next.positionMs
+            if (end - startMs in MIN_AD_MS..MAX_AD_MS) return end + EDGE_MS
+        }
         return null
     }
 

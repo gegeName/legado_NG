@@ -42,6 +42,7 @@ import splitties.init.appCtx
 import java.io.File
 import java.io.IOException
 import java.util.IdentityHashMap
+import kotlin.time.Duration.Companion.milliseconds
 
 data class VideoPlaybackState(
     val title: String = "",
@@ -195,8 +196,15 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var frameAds = emptyList<AdSegment>()
     private var copySuspicions = emptyList<AdSegment>()
     private var copyBoundaryJob: Job? = null
+    /** 当前已落定的精确终点属于哪条广告（用 startMs 绑定，避免串集/串段复用旧终点）。 */
+    private var copyEndStart: Long? = null
+    /** 前置预扫给出的终点。 */
     private var copyAdEnd: Long? = null
+    /** 文案从画面消失时由实时 OCR 给出的终点，比黑场猜测可靠。 */
+    private var copyObservedEnd: Long? = null
+    private var copySkipWatchdog: Job? = null
     private var pendingCopySkip = false
+    private var pendingCopyStart: Long? = null
     private val frameAdScanner = VideoFrameAdScanner().also {
         it.configure(AdDetectionParams.forLevel(sensitivityLevel))
     }
@@ -218,7 +226,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         outputWidth = width
         outputHeight = height
         manager.setDisplay(surface, width, height)
-        // A paused decoder needs to render its current frame into the new texture.
         if (state.value.prepared && !state.value.playing) {
             manager.seekTo(state.value.position.coerceAtMost((state.value.duration - 1).coerceAtLeast(0)))
         }
@@ -233,15 +240,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         interruptBackgroundVideo()
         frameAdScanner.reset()
         val target = position.coerceIn(0, current.duration - 1)
-        // 第二个 player 独立渲染小窗实时帧；缩略图体系继续作为降级占位。
         manager.scrubConfig()?.let { config ->
             scrubPlayer.configure(revision, config.key, config.item, config.factory)
             scrubPlayer.seekParameters(SeekParameters.EXACT)
             scrubRevision = revision
             scrubPlayer.seekTo(target)
-            // configure 复用 player 时（同 revision/key）不会重新触发 STATE_READY 回调，
-            // 而上次松手 endFrameScrub 已把 ready 置 false。这里主动同步真实状态，
-            // 否则第二次起长按小窗高度为 0、表现为“不显示”。
             mutableScrubReady.value = scrubPlayer.ready
         }
         framePreview.begin(revision, target)
@@ -317,7 +320,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         recovery.reset()
         ticker?.cancel()
         networkRetry?.cancel()
-        // A failed new source must never resume the previous source's resolved URL.
         url = null
         resetAdTimeline()
         hasPlaybackPosition = false
@@ -437,14 +439,10 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
 
     override fun onPrepared() {
-        // Output, bookmark and playWhenReady are supplied before prepare. A READY
-        // callback must not bind the output or trigger another startup seek.
         seekOnStart = 0
         hasPlaybackPosition = true
         if (VideoPlay.framePreviewEnabled && manager.canSeek && !manager.isLive && manager.duration > 0) {
             openFramePreview(manager.duration)
-            // 预热第二个预览 player：视频就绪后就异步 prepare，用户长按时通常已完成，
-            // 避免首次长按因 prepare 未完成而 scrubReady=false、小窗出不来。
             val revision = state.value.mediaRevision
             manager.scrubConfig()?.let { config ->
                 scrubPlayer.configure(revision, config.key, config.item, config.factory)
@@ -513,8 +511,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                         }
                     }
                 }
-                // Reattaching a completed video seeks just before its end to paint the last frame.
-                // That decoder position must not turn a completed session into a paused one.
                 mutableState.update { if (it.ended || !it.prepared) it else it.copy(position = manager.currentPosition.coerceAtLeast(0),
                     duration = manager.duration.coerceAtLeast(0), buffered = manager.bufferedPercentage) }
                 val current = state.value
@@ -738,7 +734,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     override fun onTimelineChanged() {
         validateAdPreviewIdentity()
         val session = manager.adSession
-        // HLS 检测与播放状态解耦：缓冲、拖动预览、暂停时仍能刷新标记结果。
         val snapshot = if (canScanHls()) manager.hlsAdPlaylist() else null
         if (session === hlsAdSession && snapshot === hlsAdPlaylist) return
         hlsAdJob?.cancel()
@@ -1000,7 +995,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val session = manager.adSession
         adLearningJob = scope.launch {
             val template = try {
-                withTimeout(60_000) {
+                withTimeout(60_000.milliseconds) {
                     previewJob?.join()
                     NgVideoPreload.awaitPendingStop()
                     while (manager.adSession === session && !canStartBackgroundVideo()) delay(500)
@@ -1055,24 +1050,51 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 rebuildAdTimeline()
             },
             onCopyAd = onCopyAd@{ segment ->
-                if (copyAdEnd != null) {
-                    copySuspicions = listOf(AdSegment(segment.startMs, copyAdEnd!!))
+                if (!canCaptureAdFrame() || adFrameVisible?.invoke() != true) return@onCopyAd
+                val start = segment.startMs
+                if (copyEndStart != null && copyEndStart != start) clearCopyEnd()
+                val precise = preciseCopyEnd(start)
+                if (precise != null) {
+                    copySuspicions = listOf(AdSegment(start, precise))
                 } else {
                     copySuspicions = listOf(segment)
-                    refineCopyAdEnd(segment.startMs)
+                    refineCopyAdEnd(start)
                 }
+                maybeSkipAd()
+            },
+            onCopyAdEnd = onCopyAdEnd@{ end ->
+                val start = copySuspicions.firstOrNull()?.startMs ?: return@onCopyAdEnd
+                if (end <= start) return@onCopyAdEnd
+                copyObservedEnd = end
+                copyEndStart = start
+                copyAdEnd = copyAdEnd ?: end
+                copySuspicions = listOf(AdSegment(start, end))
+                adPerformance?.detected("copy-observed-end", 1)
+                rebuildAdTimeline()
+                finishCopySkip(start, end)
                 maybeSkipAd()
             },
         )
     }
 
+    /** 当前广告段已落定的精确终点（预扫或文案消失），未落定返回 null。 */
+    private fun preciseCopyEnd(startMs: Long): Long? =
+        if (copyEndStart == startMs) (copyAdEnd ?: copyObservedEnd) else null
+
+    private fun clearCopyEnd() {
+        copyBoundaryJob?.cancel()
+        copyBoundaryJob = null
+        copyEndStart = null
+        copyAdEnd = null
+        copyObservedEnd = null
+    }
+
     /**
-     * 文案命中后定位广告真正的结束边界。片头广告没有前置黑场，只能从命中点往后扫，
-     * 找「非黑→黑→非黑」的转场（findAdEnd）。拿到终点后更新区间，用户点跳过即可
-     * 一步跳到正片，而不是只跳过有文案的几秒。
+     * 文案命中后定位广告真正的结束边界。优先用实时 OCR 的「文案消失」信号；
+     * 没有时在后台用第二播放器快进扫描画面，找黑场转场或静态广告图→正片的切换。
      */
     private fun refineCopyAdEnd(startMs: Long) {
-        if (copyBoundaryJob?.isActive == true) return
+        if (copyBoundaryJob?.isActive == true || preciseCopyEnd(startMs) != null) return
         val media = manager.adPreviewMedia() ?: return
         val session = manager.adSession
         val cacheOnly = media.hasSegmentCache
@@ -1080,51 +1102,87 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         if (end - startMs < 6_000L) return
         copyBoundaryJob = scope.launch {
             val result = adPreview.scanForward(media, AdSegment(startMs, end), picture = true, cacheOnly = cacheOnly)
-            if (!isActive || manager.adSession !== session) {
-                flushPendingCopySkip(startMs)
+            if (!isActive || manager.adSession !== session || copyEndStart != null) {
+                settleCopyEndFailure(startMs)
                 return@launch
             }
             if (result == null) {
                 adPerformance?.detected("copy-end-fail", 1)
-                flushPendingCopySkip(startMs)
+                settleCopyEndFailure(startMs)
                 return@launch
             }
             val adEnd = withContext(Dispatchers.Default) {
                 ContentAdDetector.findAdEnd(startMs, result.pictures, result.audio)
             }
-            if (!isActive || manager.adSession !== session || adEnd == null) {
-                flushPendingCopySkip(startMs)
+            if (!isActive || manager.adSession !== session || copyEndStart != null) {
+                settleCopyEndFailure(startMs)
+                return@launch
+            }
+            if (adEnd == null) {
+                settleCopyEndFailure(startMs)
                 return@launch
             }
             copyAdEnd = adEnd
+            copyEndStart = startMs
             copySuspicions = listOf(AdSegment(startMs, adEnd))
             adPerformance?.detected("copy-end", 1)
             rebuildAdTimeline()
-            if (pendingCopySkip) {
-                pendingCopySkip = false
-                val position = manager.currentPosition
-                if (position in startMs until adEnd) skipAd(AdSegment(startMs, adEnd), position)
-            }
-            mutableState.update { it.copy(adSkipPending = false) }
+            finishCopySkip(startMs, adEnd)
             maybeSkipAd()
         }
     }
 
-    /** 精确定位失败时不再让用户挂起，按当前临时区间完成一次跳过。 */
-    private fun flushPendingCopySkip(startMs: Long) {
-        mutableState.update { it.copy(adSkipPending = false) }
-        if (!pendingCopySkip) return
+    /**
+     * 预扫没能定位终点：不假装成功跳到临时尾巴（那正是「跳完还在广告里」的根因）。
+     * 保留挂起状态，等实时文案消失信号来兑现；并设一个兜底超时，避免一直转圈。
+     */
+    private fun settleCopyEndFailure(startMs: Long) {
+        if (!pendingCopySkip || pendingCopyStart != startMs) return
+        armCopySkipWatchdog(startMs)
+    }
+
+    /** 挂起跳过时启动兜底：文案消失会提前兑现；实在拿不到终点则按临时尾巴跳一次。 */
+    private fun armCopySkipWatchdog(startMs: Long) {
+        if (copySkipWatchdog?.isActive == true) return
+        copySkipWatchdog = scope.launch {
+            delay(8_000L)
+            if (!pendingCopySkip || pendingCopyStart != startMs) return@launch
+            val precise = preciseCopyEnd(startMs)
+            if (precise == null) adPerformance?.detected("copy-end-timeout", 1)
+            val end = precise ?: copySuspicions.firstOrNull { it.startMs == startMs }?.endMs
+            pendingCopySkip = false
+            pendingCopyStart = null
+            mutableState.update { it.copy(adSkipPending = false) }
+            if (end == null) return@launch
+            val position = manager.currentPosition
+            if (position in startMs until end) {
+                skippedSuspicions += AdSegment(startMs, end)
+                skipAd(AdSegment(startMs, end), position)
+            }
+        }
+    }
+
+    /** 拿到精确终点后一次性兑现挂起的跳过（若用户已点）。 */
+    private fun finishCopySkip(startMs: Long, end: Long) {
+        copySkipWatchdog?.cancel()
+        copySkipWatchdog = null
+        if (!pendingCopySkip || pendingCopyStart != startMs) return
         pendingCopySkip = false
+        pendingCopyStart = null
+        mutableState.update { it.copy(adSkipPending = false) }
         val position = manager.currentPosition
-        val end = copyAdEnd ?: copySuspicions.firstOrNull { it.startMs == startMs }?.endMs
-        if (end != null && position in startMs until end) skipAd(AdSegment(startMs, end), position)
+        if (position in startMs until end) {
+            skippedSuspicions += AdSegment(startMs, end)
+            skipAd(AdSegment(startMs, end), position)
+        }
     }
 
     private fun resetCopyAd() {
-        copyBoundaryJob?.cancel()
-        copyBoundaryJob = null
-        copyAdEnd = null
+        clearCopyEnd()
+        copySkipWatchdog?.cancel()
+        copySkipWatchdog = null
         pendingCopySkip = false
+        pendingCopyStart = null
         copySuspicions = emptyList()
         mutableState.update { it.copy(adSkipPending = false) }
     }
@@ -1255,17 +1313,27 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val segment = suspectedAd ?: return
         val position = manager.currentPosition
         if (position < segment.startMs || position >= segment.endMs) return
-        if (segment in copySuspicions && copyAdEnd == null && copyBoundaryJob?.isActive == true) {
+        val start = segment.startMs
+        val isCopyAd = copySuspicions.any { it.startMs == start }
+        if (isCopyAd) {
+            val precise = preciseCopyEnd(start)
+            if (precise != null && precise > position) {
+                skippedSuspicions += AdSegment(start, precise)
+                learnConfirmedAd(AdSegment(start, precise))
+                skipAd(AdSegment(start, precise), position)
+                return
+            }
+            // 还没有精确终点：显示等待框，精确终点一到就一步跳到正片。
             pendingCopySkip = true
+            pendingCopyStart = start
             mutableState.update { it.copy(adSkipPending = true) }
+            refineCopyAdEnd(start)
+            armCopySkipWatchdog(start)
             return
         }
-        val finalSegment = if (segment in copySuspicions && copyAdEnd != null) {
-            AdSegment(segment.startMs, copyAdEnd!!)
-        } else segment
-        skippedSuspicions += finalSegment
-        learnConfirmedAd(finalSegment)
-        skipAd(finalSegment, position)
+        skippedSuspicions += segment
+        learnConfirmedAd(segment)
+        skipAd(segment, position)
     }
 
     /**
@@ -1382,7 +1450,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             position = seekOnStart, buffered = 0, error = null) }
         AppLog.put("视频播放：$reason，保留进度自动重连 ($attempt/2)")
         networkRetry = scope.launch {
-            delay(attempt * 750L)
+            delay((attempt * 750L).milliseconds)
             if (playWhenReady && url == currentUrl && state.value.mediaRevision == revision) {
                 networkRetry = null
                 startPlayLogic()
@@ -1466,8 +1534,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         captureAdFrame = null
         adFrameVisible = null
         framePreview.clear()
-        // Until the decoder is prepared, UI position can still be a loading placeholder.
-        // Keep the book/RSS/cache bookmark, including when source resolution failed.
         if (hasPlaybackPosition) VideoPlay.saveRead(state.value.position.toInt())
         VideoPlay.stopLoading()
         ticker?.cancel()

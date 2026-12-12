@@ -36,6 +36,7 @@ import splitties.init.appCtx
 import java.nio.ByteBuffer
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Runs a single bounded, silent scan alongside the main player. */
 @SuppressLint("UnsafeOptInUsageError")
@@ -56,7 +57,7 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
 
     suspend fun scanForward(
         media: VideoAdPreviewMedia, range: AdSegment, picture: Boolean, cacheOnly: Boolean,
-    ): Result? = withTimeoutOrNull(8_000) {
+    ): Result? = withTimeoutOrNull((if (picture) 14_000L else 8_000L).milliseconds) {
         scan(media, range, picture, openingTemplates = emptyList(), cacheOnly = cacheOnly,
             maxReadBytes = if (cacheOnly) DEFAULT_READ_BYTES else 6L * 1024 * 1024)
     }
@@ -144,8 +145,7 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
                         }
                     }
                 } else if (current.currentPosition >= range.endMs - range.startMs + 750 &&
-                    audio.hasCoverage(range) && frames.hasFrames()) {
-                    // Video effects can keep the renderer active after the clipped input is exhausted.
+                    if (picture) frames.hasCoverage(range) else audio.hasCoverage(range)) {
                     finish(true)
                     return
                 }
@@ -220,10 +220,15 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
                 return
             }
             val signatures = audio.snapshot()
-            // Audio uses the media period clock. Video effects use the clipped window clock.
             val pictures = frames.snapshot().map { it.copy(positionMs = it.positionMs + range.startMs) }
-            if (signatures.isEmpty() || abs(signatures.keys.first() - range.startMs) > 1_000 ||
-                signatures.keys.last() < range.endMs - 1_000) {
+            val covered = if (picture) {
+                pictures.size >= 3 && pictures.first().positionMs - range.startMs <= 1_000 &&
+                    pictures.last().positionMs >= range.endMs - 1_000
+            } else {
+                signatures.isNotEmpty() && abs(signatures.keys.first() - range.startMs) <= 1_000 &&
+                    signatures.keys.last() >= range.endMs - 1_000
+            }
+            if (!covered) {
                 complete(null)
                 return
             }
@@ -266,7 +271,11 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
         private val pictures = mutableListOf<ContentAdDetector.Picture>()
 
         fun snapshot(): List<ContentAdDetector.Picture> = synchronized(pictures) { pictures.toList() }
-        fun hasFrames(): Boolean = synchronized(pictures) { pictures.isNotEmpty() }
+        fun hasCoverage(range: AdSegment): Boolean = synchronized(pictures) {
+            val length = range.endMs - range.startMs
+            pictures.size >= 3 && (pictures.firstOrNull()?.positionMs ?: Long.MAX_VALUE) <= 1_000 &&
+                (pictures.lastOrNull()?.positionMs ?: -1L) >= length - 1_000
+        }
         private var region = GlRect(0, 0)
         private var lastPictureMs = -1_000L
 

@@ -11,6 +11,7 @@ import io.legado.features.adskip.AdCopyDetector
 import io.legado.features.adskip.AdDetectionParams
 import io.legado.features.adskip.AdSegment
 import io.legado.features.adskip.ContentAdDetector
+import androidx.core.graphics.get
 
 /** Samples the attached player output. ML Kit runs recognition off the playback thread. */
 internal class VideoFrameAdScanner {
@@ -36,6 +37,7 @@ internal class VideoFrameAdScanner {
         onPicture: ((ContentAdDetector.Picture) -> Unit)?,
         onAd: (AdSegment) -> Unit,
         onCopyAd: ((AdSegment) -> Unit)? = null,
+        onCopyAdEnd: ((Long) -> Unit)? = null,
     ) {
         sampling = true
         val now = SystemClock.elapsedRealtime()
@@ -45,7 +47,8 @@ internal class VideoFrameAdScanner {
         val bitmap = runCatching { capture(if (recognizeText) 720 else 48) }.getOrNull() ?: return
         if (onPicture != null) runCatching {
             adPicture(positionMs) { x, y ->
-                val color = bitmap.getPixel((x * 2 + 1) * bitmap.width / 18, (y * 2 + 1) * bitmap.height / 16)
+                val color =
+                    bitmap[(x * 2 + 1) * bitmap.width / 18, (y * 2 + 1) * bitmap.height / 16]
                 adLuma(Color.red(color), Color.green(color), Color.blue(color))
             }
         }.getOrNull()?.let(onPicture)
@@ -70,7 +73,7 @@ internal class VideoFrameAdScanner {
                     text + text.zipWithNext { first, second -> "$first $second" }
                 }
                 if (onCopyAd != null) {
-                    inspectCopy(positionMs, lines, onCopyAd)
+                    inspectCopy(positionMs, lines, onCopyAd, onCopyAdEnd)
                 }
                 val segment = detector.inspect(positionMs, durationMs, lines)
                 scheduleNext(now, positionMs)
@@ -89,12 +92,16 @@ internal class VideoFrameAdScanner {
      * 命中期间区间右端跟着播放位置延长（留 3s 尾巴），用户随时能点到跳过；
      * 文案消失超过 1.5s 后封口，等待下一次机会。
      */
-    private fun inspectCopy(positionMs: Long, lines: List<String>, onCopyAd: (AdSegment) -> Unit) {
+    private fun inspectCopy(
+        positionMs: Long, lines: List<String>,
+        onCopyAd: (AdSegment) -> Unit, onCopyAdEnd: ((Long) -> Unit)?,
+    ) {
         val match = copyDetector.inspect(lines, params.copyMinScore, params.copyRequireStrong)
         if (match == null) {
-            if (copyActive && positionMs - copyLastAt > 1_500L) {
+            if (copyActive && positionMs - copyLastAt > COPY_END_GRACE_MS) {
                 copyActive = false
                 copyHits = 0
+                onCopyAdEnd?.invoke(copyLastAt + COPY_END_BUFFER_MS)
             }
             return
         }
@@ -151,5 +158,7 @@ internal class VideoFrameAdScanner {
     private companion object {
         const val OPENING_FAST_WINDOW_MS = 30_000L
         const val COPY_TAIL_MS = 3_000L
+        const val COPY_END_GRACE_MS = 1_500L
+        const val COPY_END_BUFFER_MS = 700L
     }
 }
