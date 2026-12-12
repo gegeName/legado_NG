@@ -2,7 +2,7 @@ package io.legado.app.integration.video
 
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.*
-import io.legado.app.help.video.VideoBufferPolicy
+import io.legado.features.playback.VideoBufferPolicy
 import io.legado.app.help.video.VideoPlaybackBridge
 import io.legado.app.model.VideoPlay
 import io.legado.app.ui.design.components.compose.NgFormSelectOption

@@ -18,6 +18,7 @@ dependencies {
     api project(':lib:feature-api')
     api project(':lib:video-preload')
     api project(':lib:video-ad-skip')
+    api project(':lib:video-playback')
     implementation project(':lib:feature-backup')
     implementation project(':lib:source-yiciyuan')
     implementation project(':lib:tts-multitts-compat')

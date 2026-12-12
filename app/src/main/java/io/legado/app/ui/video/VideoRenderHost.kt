@@ -12,8 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import io.legado.app.help.video.VideoPlaybackBridge
 import io.legado.app.help.video.VideoPlaybackState
-import io.legado.app.help.video.BiliDanmukuParser
-import io.legado.app.help.video.DanmakuAdapter
+import io.legado.features.playback.BiliDanmukuParser
+import io.legado.features.playback.DanmakuAdapter
 import io.legado.app.model.VideoPlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

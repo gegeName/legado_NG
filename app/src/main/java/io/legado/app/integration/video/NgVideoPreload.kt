@@ -11,7 +11,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.help.video.Media3VideoEngine
 import io.legado.app.help.video.VideoPlaybackBridge
-import io.legado.app.help.video.VideoPlaybackTarget
+import io.legado.features.playback.VideoPlaybackTarget
 import io.legado.app.model.VideoPlay
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON

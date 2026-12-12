@@ -15,23 +15,27 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import io.legado.app.help.exoplayer.videoDiskCache
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.exoplayer.VideoDiskCache
 import io.legado.app.utils.MD5Utils
 import io.legado.features.adapter.WebVideoFeatures
 import io.legado.app.integration.video.NgVideoBridge
 import io.legado.app.integration.video.NgVideoDataSource
 import io.legado.app.integration.video.NgVideoLoadControl
 import io.legado.app.model.VideoPlay
-import io.legado.features.adskip.HlsAdBreaks
-import io.legado.features.adskip.HlsAdDetector
-import io.legado.features.adskip.HlsAdSegment
 import io.legado.features.api.video.PlaybackRequest
 import io.legado.features.preload.StandbyBufferBudget
+import io.legado.features.playback.AdPreviewEntityTag
+import io.legado.features.playback.AdPreviewSegments
+import io.legado.features.playback.PlaybackAdAudio
+import io.legado.features.playback.VideoAdPreviewMedia
+import io.legado.features.playback.VideoBufferPolicy
+import io.legado.features.playback.VideoDiskCache
+import io.legado.features.playback.VideoHlsCache
+import io.legado.features.playback.VideoNetworkBytes
 import splitties.init.appCtx
 import java.io.File
-import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 interface VideoPlaybackListener {
@@ -269,7 +273,7 @@ internal class Media3VideoEngine {
                     progressiveCacheUri = configuration.uri
                 }
             }
-            val cached = VideoDiskCache.playbackFactory(http, namespace)
+            val cached = videoDiskCache.playbackFactory(http, namespace)
             DataSource.Factory {
                 NgVideoDataSource(cached.createDataSource(), http.createDataSource()) { spec ->
                     when (contentType) {
@@ -297,7 +301,7 @@ internal class Media3VideoEngine {
         val audio = PlaybackAdAudio().also { adAudio = it }
         val renderers = object : DefaultRenderersFactory(appCtx) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? =
-                super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)?.let { audio.tap.wrap(it) }
+                super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)?.let { audio.wrap(it) }
         }.setEnableDecoderFallback(VideoPlay.decoderFallback)
         val created = ExoPlayer.Builder(appCtx, renderers)
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).setUsage(C.USAGE_MEDIA).build(), false)
@@ -451,26 +455,4 @@ internal class Media3VideoEngine {
         preparationNotified = false
         previous?.release()
     }
-}
-
-@SuppressLint("UnsafeOptInUsageError")
-internal fun HlsMediaPlaylist.detectAds(): HlsAdBreaks {
-    val programStartMs = startTimeUs.takeIf { hasProgramDateTime }?.div(1_000)
-    val hlsSegments = segments.map { segment ->
-        HlsAdSegment(segment.relativeStartTimeUs / 1_000,
-            (segment.relativeStartTimeUs + segment.durationUs) / 1_000, segment.url)
-    }
-    val interstitialTags = interstitials.mapNotNull { ad ->
-        val start = Instant.ofEpochMilli(ad.startDateUnixUs / 1_000).toString()
-        val durationUs = ad.durationUs.takeIf { it > 0 }
-            ?: ad.plannedDurationUs.takeIf { it > 0 }
-            ?: (ad.endDateUnixUs - ad.startDateUnixUs).takeIf { it > 0 }
-            ?: return@mapNotNull null
-        val id = ad.id.ifBlank { "interstitial" }.replace('"', ' ')
-        val resume = ad.resumeOffsetUs.takeIf { it > 0 && it < durationUs }
-        val resumeAttr = resume?.let { ",X-RESUME-OFFSET=${it / 1_000_000.0}" }.orEmpty()
-        "#EXT-X-DATERANGE:ID=\"$id\",CLASS=\"com.apple.hls.interstitial\"," +
-            "START-DATE=\"$start\",DURATION=${durationUs / 1_000_000.0}$resumeAttr"
-    }
-    return HlsAdDetector.detect(tags + interstitialTags, hlsSegments, programStartMs)
 }

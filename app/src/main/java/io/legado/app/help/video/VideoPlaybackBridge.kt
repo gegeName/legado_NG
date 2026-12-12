@@ -14,7 +14,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import io.legado.app.constant.AppLog
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.exoplayer.VideoDiskCache
+import io.legado.app.help.exoplayer.videoDiskCache
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.model.VideoPlay
 import io.legado.app.utils.MD5Utils
@@ -32,6 +32,16 @@ import io.legado.features.adskip.HlsAdBreaks
 import io.legado.features.adskip.mergeAdSegments
 import io.legado.features.preload.AdPreviewPolicy
 import io.legado.features.preload.PlaybackLoadingGate
+import io.legado.features.playback.AdAudioTemplates
+import io.legado.features.playback.ScrubPreviewPlayer
+import io.legado.features.playback.VideoAdPerformance
+import io.legado.features.playback.VideoAdPreview
+import io.legado.features.playback.VideoDiskCache
+import io.legado.features.playback.VideoFrameAdScanner
+import io.legado.features.playback.VideoFramePreview
+import io.legado.features.playback.VideoOutputLease
+import io.legado.features.playback.VideoPlaybackTarget
+import io.legado.features.playback.detectAds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -137,9 +147,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var outputWidth = 0
     private var outputHeight = 0
     private var ticker: Job? = null
-    private val framePreview = VideoFramePreview(scope)
+    private val framePreview = VideoFramePreview(scope, videoDiskCache) { okHttpClient }
     internal val framePreviewState = framePreview.state
-    private val scrubPlayer = ScrubPreviewPlayer()
+    private val scrubPlayer = ScrubPreviewPlayer(appCtx) { AppLog.put(it) }
     private var scrubRevision: Int? = null
     private val mutableScrubReady = MutableStateFlow(false)
     val scrubPreviewReady = mutableScrubReady.asStateFlow()
@@ -168,7 +178,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val previewEnabled get() = adPreferences.getBoolean("preview_content", true)
     private val sensitivityLevel get() = adPreferences.getInt("sensitivity", 1).coerceIn(0, 2)
     private var adPerformance: VideoAdPerformance? = null
-    private val adPreview = VideoAdPreview { adPerformance }
+    private val adPreview = VideoAdPreview(appCtx) { adPerformance }
     private val adTemplates by lazy { AdAudioTemplates(adPreferences) }
     /** 用户确认跳过的广告区间缓存：按完整 URL（含集数参数）命中，下次直接跳、不再检测。 */
     private const val SKIP_CACHE_PREF_KEY = "ad_skip_intervals_v2"
@@ -653,7 +663,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         if (!AppConfig.recordLog) return
         val engine = manager
         adPerformance = VideoAdPerformance(state.value.previewAds, { engine.playbackNetworkBytes },
-            if (alreadyLoaded) engine.playbackNetworkBytes else 0L)
+            if (alreadyLoaded) engine.playbackNetworkBytes else 0L) { AppLog.putDebug(it) }
     }
 
     private fun finishAdPerformance() {
@@ -681,19 +691,19 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             cacheFillFailures >= 3 || now < cacheFillNextAt || !canFillCache()
         ) return false
         cacheFillNextAt = now + 4_000
-        val transfer = VideoDiskCache.FillTransfer(okHttpClient, mapHeadData.orEmpty().toMap())
+        val transfer = videoDiskCache.FillTransfer(okHttpClient, mapHeadData.orEmpty().toMap())
         val startIndex = cacheFillHlsIndex
         cacheFillTransfer = transfer
         cacheFillJob = scope.launch {
             try {
                 val (index, written) = withContext(cacheFillWorker) {
                     var index = startIndex
-                    val range = if (progressive != null) VideoDiskCache.nextRange(progressive, false) else {
+                    val range = if (progressive != null) videoDiskCache.nextRange(progressive, false) else {
                         val resources = checkNotNull(specs)
                         var missing: DataSpec? = null
                         while (index < resources.size && missing == null) {
                             ensureActive()
-                            missing = VideoDiskCache.nextRange(resources[index], true)
+                            missing = videoDiskCache.nextRange(resources[index], true)
                             if (missing == null) index++
                         }
                         missing

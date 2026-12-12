@@ -21,7 +21,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.help.ConcurrentRateLimiter
 import io.legado.app.help.JsExtensions
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.exoplayer.ExoPlayerHelper
+import io.legado.app.help.exoplayer.audioPlayback
 import io.legado.app.help.glide.GlideHeaders
 import io.legado.app.help.http.BackstageWebView
 import io.legado.app.help.http.BookSourceCookieStore
@@ -809,7 +809,7 @@ class AnalyzeUrl(
         val customIp by lazy { ConcurrentHashMap<String, String>() }
         fun AnalyzeUrl.getMediaItem(customCacheKey: String? = null): MediaItem {
             setCookie()
-            return ExoPlayerHelper.createMediaItem(url, headerMap, customCacheKey)
+            return audioPlayback.createMediaItem(url, headerMap, customCacheKey)
         }
 
     }

@@ -1,0 +1,28 @@
+plugins {
+    alias libs.plugins.android.library
+    alias libs.plugins.kotlin.android
+}
+android {
+    namespace 'io.legado.features.playback'
+    compileSdk compile_sdk_version
+    defaultConfig { minSdk 23 }
+    kotlin { jvmToolchain(17) }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    testOptions { unitTests.returnDefaultValues = true }
+}
+dependencies {
+    api project(':lib:feature-api')
+    api project(':lib:video-ad-skip')
+    api libs.media3.exoplayer
+    api libs.media3.exoplayer.hls
+    api libs.kotlinx.coroutines.android
+    api libs.gson
+    api libs.okhttp
+    api libs.danmakuFlameMaster
+    implementation libs.core.ktx
+    implementation libs.androidx.media3.effect
+    implementation libs.media3.datasource.okhttp
+    implementation libs.text.recognition.chinese
+    testImplementation libs.junit
+    testImplementation libs.robolectric
+}

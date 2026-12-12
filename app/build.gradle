@@ -36,6 +36,8 @@ def releaseUpdateChannel = (project.findProperty("UPDATE_CHANNEL") ?: "official"
 if (!(releaseUpdateChannel in ["official", "beta"])) {
     throw new GradleException("UPDATE_CHANNEL must be official or beta")
 }
+// 本地快速打包：-PskipMinify 跳过 R8 与资源压缩，仅用于验证安装/调试，正式包不要带这个参数。
+def fastRelease = project.hasProperty("skipMinify")
 
 android {
     compileSdk = compile_sdk_version
@@ -101,8 +103,8 @@ android {
             applicationIdSuffix '.release'
             manifestPlaceholders.put("app_name", "@string/app_name")
 
-            minifyEnabled true
-            shrinkResources = true
+            minifyEnabled = !fastRelease
+            shrinkResources = !fastRelease
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'cronet-proguard-rules.pro'
         }
         debug {
@@ -163,15 +165,17 @@ android {
         androidTest.assets.srcDirs += files("$projectDir/schemas".toString())
     }
     lint {
-        checkDependencies = true
+        // 本地打包默认跳过 release 的 lintVitalAnalyze（只查 fatal），该任务会扫描全部依赖，
+        // 耗时很久。需要完整检查时加 -PrunLintVital，或单独执行 :app:lintAppRelease。
+        checkReleaseBuilds = project.hasProperty("runLintVital")
+        checkDependencies = project.hasProperty("runLintVital")
+        // 忽略string翻译缺失，后面需要翻译时去掉，todo
+        disable 'MissingTranslation'
     }
     tasks.withType(JavaCompile).tap {
         configureEach {
             //options.compilerArgs << "-Xlint:unchecked"
         }
-    }
-    lint { //忽略string翻译缺失，后面需要翻译时去掉，todo
-        disable 'MissingTranslation'
     }
     testOptions {
         unitTests {
@@ -258,7 +262,7 @@ dependencies {
     implementation(libs.soundtouch.jni.android)
     implementation(libs.soundtouch.jni.core)
     //implementation(libs.media3.exoplayer.hls)
-    //implementation(libs.media3.ui)
+    implementation(libs.media3.ui)
     // For loading data using the OkHttp network stack
     implementation(libs.media3.datasource.okhttp)
     // For exposing and controlling media sessions

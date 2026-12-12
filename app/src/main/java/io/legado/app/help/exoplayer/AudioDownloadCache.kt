@@ -77,7 +77,7 @@ object AudioDownloadCache {
                 cacheKey = cacheKey,
                 coroutineContext = currentCoroutineContext(),
             )
-            val writer = ExoPlayerHelper.createAudioCacheWriter(mediaItem)
+            val writer = audioPlayback.createAudioCacheWriter(mediaItem)
             registerWriter(bookPrefix, writer)
             val completionHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
                 if (cause is CancellationException) writer.cancel()
@@ -85,10 +85,10 @@ object AudioDownloadCache {
             try {
                 runInterruptible { writer.cache() }
                 ensureGeneration(bookPrefix, generation)
-                val length = ExoPlayerHelper.audioCacheContentLength(cacheKey)
+                val length = audioPlayback.audioCacheContentLength(cacheKey)
                     .takeIf { it > 0L }
-                    ?: ExoPlayerHelper.audioCacheContiguousLength(cacheKey)
-                if (!ExoPlayerHelper.isAudioCacheComplete(cacheKey, length)) {
+                    ?: audioPlayback.audioCacheContiguousLength(cacheKey)
+                if (!audioPlayback.isAudioCacheComplete(cacheKey, length)) {
                     throw IOException("音频缓存不完整")
                 }
                 AudioCachePart(cacheKey = cacheKey, length = length)
@@ -96,7 +96,7 @@ object AudioDownloadCache {
                 completionHandle.dispose()
                 unregisterWriter(bookPrefix, writer)
                 if (!generationMatches(bookPrefix, generation)) {
-                    ExoPlayerHelper.removeAudioCache(listOf(cacheKey))
+                    audioPlayback.removeAudioCache(listOf(cacheKey))
                 }
             }
         }
@@ -115,7 +115,7 @@ object AudioDownloadCache {
         readManifest(manifestFile)?.parts
             ?.map(AudioCachePart::cacheKey)
             ?.filterNot(parts.map(AudioCachePart::cacheKey).toSet()::contains)
-            ?.let(ExoPlayerHelper::removeAudioCache)
+            ?.let(audioPlayback::removeAudioCache)
         writeManifest(manifestFile, manifest)
         CachedAudioChapter(content, parts.map(AudioCachePart::cacheKey))
     }
@@ -177,8 +177,8 @@ object AudioDownloadCache {
             ?.mapNotNull(::readManifest)
             ?.flatMap(AudioCacheManifest::parts)
             ?.map(AudioCachePart::cacheKey)
-            ?.let(ExoPlayerHelper::removeAudioCache)
-        ExoPlayerHelper.removeAudioCacheByPrefix(bookPrefix)
+            ?.let(audioPlayback::removeAudioCache)
+        audioPlayback.removeAudioCacheByPrefix(bookPrefix)
         FileUtils.delete(manifestFolder(book).absolutePath)
     }
 
@@ -189,8 +189,8 @@ object AudioDownloadCache {
         val manifestFile = manifestFile(book, chapter)
         readManifest(manifestFile)?.parts
             ?.map(AudioCachePart::cacheKey)
-            ?.let(ExoPlayerHelper::removeAudioCache)
-        ExoPlayerHelper.removeAudioCacheByPrefix(chapterCachePrefix(bookPrefix, book, chapter))
+            ?.let(audioPlayback::removeAudioCache)
+        audioPlayback.removeAudioCacheByPrefix(chapterCachePrefix(bookPrefix, book, chapter))
         manifestFile.delete()
     }
 
@@ -199,7 +199,7 @@ object AudioDownloadCache {
         activeWriters.values
             .flatMap { it.toList() }
             .forEach(CacheWriter::cancel)
-        ExoPlayerHelper.clearAudioCache()
+        audioPlayback.clearAudioCache()
     }
 
     fun parseAudioUrls(content: String): List<String> {
@@ -278,7 +278,7 @@ object AudioDownloadCache {
         if (books.isEmpty()) return emptyMap()
         val owners = books.associateBy(::bookCachePrefix)
         val sizes = mutableMapOf<String, Long>()
-        ExoPlayerHelper.audioCacheSizes().forEach { (key, bytes) ->
+        audioPlayback.audioCacheSizes().forEach { (key, bytes) ->
             if (key.startsWith(AUDIO_CACHE_KEY_PREFIX)) {
                 val end = key.indexOf(':', AUDIO_CACHE_KEY_PREFIX.length)
                 val owner = owners[key.take(end + 1)]
@@ -407,7 +407,7 @@ object AudioDownloadCache {
                 AudioDownloadCache.parseAudioUrls(content).size
             }.getOrNull()
             return contentPartCount == parts.size && parts.isNotEmpty() && parts.all {
-                ExoPlayerHelper.isAudioCacheComplete(it.cacheKey, it.length)
+                audioPlayback.isAudioCacheComplete(it.cacheKey, it.length)
             }
         }
     }

@@ -37,7 +37,7 @@ import io.legado.app.help.bgm.BgmPlaybackController
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.exoplayer.AudioDownloadCache
-import io.legado.app.help.exoplayer.ExoPlayerHelper
+import io.legado.app.help.exoplayer.audioPlayback
 import io.legado.app.help.glide.ImageLoader
 import io.legado.app.model.AudioPlay
 import io.legado.app.model.ReadingRecordSource
@@ -119,7 +119,7 @@ class AudioPlayService : BaseService(),
         MediaHelp.buildAudioFocusRequestCompat(this)
     }
     private val exoPlayer: ExoPlayer by lazy {
-        ExoPlayerHelper.createHttpExoPlayer(this)
+        audioPlayback.createHttpExoPlayer(this)
     }
     private val mediaSessionCompat by lazy {
         MediaSessionCompat(this, "readAloud")
@@ -276,7 +276,7 @@ class AudioPlayService : BaseService(),
             historyChapterIndex = historyChapter
             historyPlaybackConfirmed = false
             if (url.isJsonArray()) {
-                val mediaSource = ExoPlayerHelper.getMediaSource(mediaItems)
+                val mediaSource = audioPlayback.getMediaSource(mediaItems)
                 if (mediaSource ==  null) {
                     NoStackTraceException("url格式错误")
                     return@execute

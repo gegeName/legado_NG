@@ -23,7 +23,7 @@ import io.legado.app.help.CacheManager
 import io.legado.app.help.book.update
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.video.VideoPlaybackBridge
-import io.legado.app.help.video.VideoPlaybackTarget
+import io.legado.features.playback.VideoPlaybackTarget
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.rss.Rss
 import io.legado.app.utils.FileUtils
