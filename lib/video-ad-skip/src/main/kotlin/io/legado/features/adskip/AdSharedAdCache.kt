@@ -4,25 +4,15 @@ package io.legado.features.adskip
  * Cross-source cache of ad lengths, keyed by **content signatures** (ad copy tokens / domain)
  * instead of a video URL.
  *
- * Many short promos (gambling banners, "棋牌/娱乐城" cards) are the *same clip* prepended to
- * many different films. A URL-keyed cache ([AdSkipCache] lives in the app layer) cannot reuse
- * the learned end time across those films, so every new film has to be recognized and its end
- * located again. This cache closes that gap: once the user confirms a skip, the ad's length is
- * remembered under each strong signature (domain + business words); on any other source whose
- * opening shows the same signature, the length is reused and the ad is skipped immediately —
- * no countdown matching, no forward scan, no "locating end" wait.
- *
  * Design notes:
  *  - One entry holds a *set* of aliases (domain + words). A query hits if *any* alias matches,
  *    which tolerates OCR jitter between frames (the caller records the union of keys seen over
  *    the whole ad, so the recorded set is a superset of a later film's first-frame keys).
  *    Domain aliases win only when the *query itself* contains that domain, so a generic word
  *    cannot accidentally inherit an unrelated ad's length just because another record owns a domain.
- *  - [findMatch] reports match confidence: a matched domain or two distinct strong words is
- *    reliable enough for callers to skip automatically; a single generic word only supports a
- *    manual skip prompt.
- *  - Only the *length* is stored, not an absolute end time: the same clip starts at ~0 on every
- *    film, so end = detectedStart + length. This keeps records portable across sources.
+ *  - Auto verification needs a matching domain plus business words, or a stored audio tail.
+ *  - Opening records keep their zero anchor even if OCR first sees the ad halfway through.
+ *    Midrolls are matched relative to the current ad instead.
  *  - Entries expire after [DEFAULT_TTL_MS] and are bounded, so changed ad creatives cannot be
  *    inherited forever. Undo forgets the whole alias group.
  */
@@ -33,6 +23,9 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
         val durationMs: Long,
         val createdAt: Long,
         val hits: Int,
+        val tail: List<Int> = emptyList(),
+        val manual: Boolean = false,
+        val verified: Boolean = false,
     )
 
     /** Reusable ad length plus the evidence used to find it. */
@@ -40,27 +33,56 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
         val durationMs: Long,
         val domainMatched: Boolean,
         val strongKeyMatches: Int,
+        val earliestMs: Long,
+        val latestMs: Long,
+        val tail: List<Int>,
+        val manual: Boolean,
+        val opening: Boolean,
+        val verified: Boolean,
     ) {
-        /** Domain or two distinct business words is specific enough to skip without asking. */
-        val canAutoSkip: Boolean get() = domainMatched || strongKeyMatches >= 2
+        val strongIdentity get() = domainMatched && strongKeyMatches >= 2
+        val reusableOpening get() = opening && strongIdentity && unambiguous && (manual || verified)
+        fun anchor(firstSeenMs: Long): Long =
+            if (opening && canVerify && firstSeenMs < latestMs) 0L else firstSeenMs
+
+        val canVerify get() = (domainMatched && strongKeyMatches >= 1) ||
+            (tail.isNotEmpty() && (domainMatched || strongKeyMatches >= 2))
+        val unambiguous get() = latestMs - earliestMs <= 750L
     }
 
     /** One entry per ad creative, addressed by a stable group id derived from its aliases. */
     private val records = LinkedHashMap<String, Record>()
 
+    /** 旧版可能把片头中途识别的时刻又加上整段时长。只淘汰同一签名且有片头记录佐证的偏移项。 */
+    fun discardShiftedOpenings(intervals: AdSkipCache, now: Long): Boolean {
+        val openings = records.values.filter { it.startHintMs == 0L && now - it.createdAt in 0..DEFAULT_TTL_MS }
+        return records.entries.removeIf { (_, r) ->
+            val shifted = !r.manual && !r.verified && r.startHintMs > 10_000L && openings.any { first ->
+                r.startHintMs < first.durationMs && kotlin.math.abs(r.durationMs - first.durationMs) <= 3_000L &&
+                    r.keys.any { it.startsWith("d:") && it in first.keys } &&
+                    r.keys.count { it.startsWith("w:") && it in first.keys } >= 2
+            }
+            if (shifted) intervals.discardExact(r.startHintMs, r.startHintMs + r.durationMs, r.createdAt)
+            shifted
+        }
+    }
+
     /** Load a previously serialized snapshot. Malformed lines are ignored. */
     fun load(raw: String) {
         records.clear()
         raw.lineSequence().take(maxEntries).forEach { line ->
-            val parts = line.split('|', limit = 3)
-            if (parts.size != 3) return@forEach
+            val parts = line.split('|', limit = 5)
+            if (parts.size < 3) return@forEach
             val keys = parts[1].split(' ').map(::safeKey).filter { it.isNotBlank() }.toSet()
             if (keys.isEmpty()) return@forEach
             val v = parts[2].split(',').mapNotNull { it.toLongOrNull() }
             if (v.size != 4) return@forEach
             val duration = v[1]
-            if (duration !in MIN_AD_MS..MAX_AD_MS || v[0] !in 0L..<duration) return@forEach
-            records[groupId(keys)] = Record(keys, v[0], duration, v[2], v[3].coerceAtLeast(1).toInt())
+            if (duration !in MIN_AD_MS..MAX_AD_MS || v[0] < 0L) return@forEach
+            val tail = parts.getOrNull(3)?.split(',')?.mapNotNull { it.toIntOrNull() }
+                ?.takeIf(ContentAdDetector::isValidTemplate).orEmpty()
+            records[groupId(keys)] = Record(keys, v[0], duration, v[2], v[3].coerceAtLeast(1).toInt(),
+                tail, parts.getOrNull(4) == "manual", parts.getOrNull(4) == "verified")
         }
     }
 
@@ -73,6 +95,9 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
                 .append(r.durationMs).append(',')
                 .append(r.createdAt).append(',')
                 .append(r.hits)
+            if (r.tail.isNotEmpty() || r.manual || r.verified) {
+                append('|').append(r.tail.joinToString(",")).append('|').append(when { r.manual -> "manual"; r.verified -> "verified"; else -> "scan" })
+            }
         }
     }
 
@@ -82,7 +107,10 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
      * cannot overwrite another's length. Returns true if anything was stored. Keys are
      * caller-produced *strong* signatures only.
      */
-    fun remember(keys: Collection<String>, segment: AdSegment, now: Long): Boolean {
+    fun remember(
+        keys: Collection<String>, segment: AdSegment, now: Long,
+        tail: List<Int> = emptyList(), manual: Boolean = false, verified: Boolean = false,
+    ): Boolean {
         val duration = segment.endMs - segment.startMs
         if (duration !in MIN_AD_MS..MAX_AD_MS) return false
         val usable = keys.map(::safeKey).filter { it.isNotBlank() }.toSet()
@@ -90,16 +118,30 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
 
         val id = groupId(usable)
         val old = records[id]
+        if (old?.manual == true && !manual && now - old.createdAt in 0..DEFAULT_TTL_MS) return false
         records[id] = Record(
             keys = usable,
             startHintMs = segment.startMs,
             durationMs = duration,
             createdAt = now,
             hits = (old?.hits ?: 0) + 1,
+            tail = tail.takeIf(ContentAdDetector::isValidTemplate)
+                ?: old?.takeIf { it.durationMs == duration && now - it.createdAt in 0..DEFAULT_TTL_MS }?.tail.orEmpty(),
+            manual = manual, verified = verified,
         )
         // Keep freshest at the tail so eviction drops the oldest first.
         records.remove(id)?.let { records[id] = it }
         while (records.size > maxEntries) records.remove(records.keys.first())
+        return true
+    }
+
+    /** 补采可能晚于用户的下一次修改或清空，仅更新当时标记的那条记录。 */
+    fun attachManualTail(keys: Set<String>, markedAt: Long, tail: List<Int>): Boolean {
+        val id = groupId(keys.map(::safeKey).filter { it.isNotBlank() }.toSet())
+        val record = records[id] ?: return false
+        if (!record.manual || record.createdAt != markedAt || !ContentAdDetector.isValidTemplate(tail)) return false
+        if (record.tail == tail) return false
+        records[id] = record.copy(tail = tail)
         return true
     }
 
@@ -120,33 +162,35 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
         if (keys.isEmpty()) return null
         val query = keys.map(::safeKey).toSet()
         if (query.isEmpty()) return null
-        return records.values.asSequence()
-            .mapNotNull { record ->
-                val matched = query.filter { it in record.keys }
-                if (matched.isEmpty()) {
-                    null
-                } else {
-                    LengthMatch(
-                        durationMs = record.durationMs,
-                        domainMatched = matched.any { it.startsWith("d:") },
-                        strongKeyMatches = matched.count { it.startsWith("w:") },
-                    ) to record
-                }
-            }
-            .filter { (_, record) ->
-                now - record.createdAt in 0..ttlMs && record.durationMs in MIN_AD_MS..MAX_AD_MS
-            }
-            .maxWithOrNull(
-                compareBy<Pair<LengthMatch, Record>> { (match, _) -> match.domainMatched }
-                    .thenBy { (match, _) -> match.strongKeyMatches }
-                    .thenBy { (_, record) -> record.hits }
-            )?.first
+        val domains = query.filter { it.startsWith("d:") }
+        val matches = records.values.filter { record ->
+            now - record.createdAt in 0..ttlMs && record.keys.any { it in query } &&
+                (domains.isEmpty() || domains.any { it in record.keys })
+        }
+        fun words(record: Record) = record.keys.count { it.startsWith("w:") && it in query }
+        fun authority(record: Record) = when {
+            domains.isEmpty() || words(record) < 2 -> 0
+            record.manual -> 2
+            record.verified -> 1
+            else -> 0
+        }
+        val best = matches.maxWithOrNull(compareBy<Record> { authority(it) }.thenBy { words(it) }
+            .thenBy { it.manual }.thenBy { it.createdAt }.thenBy { it.hits }) ?: return null
+        val peers = matches.filter { authority(it) == authority(best) && it.manual == best.manual &&
+            (words(it) == words(best) || domains.isNotEmpty() && words(it) >= 2 && words(best) >= 2) }
+        return LengthMatch(best.durationMs, domains.isNotEmpty(), words(best),
+            peers.minOf { it.durationMs }, peers.maxOf { it.durationMs }, best.tail, best.manual,
+            peers.any { it.startHintMs == 0L }, best.verified)
     }
 
     /** Forget the whole ad group touched by any of [keys] (user undid a cross-source skip). */
     fun forget(keys: Collection<String>) {
         val query = keys.map(::safeKey).toSet()
-        records.entries.removeIf { it.value.keys anyIntersect query }
+        val domains = query.filter { it.startsWith("d:") }
+        records.entries.removeIf { entry ->
+            if (domains.isNotEmpty()) domains.any { it in entry.value.keys }
+            else entry.value.keys anyIntersect query
+        }
     }
 
     fun clear() = records.clear()

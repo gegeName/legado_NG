@@ -159,6 +159,17 @@ class AdPreviewReuseTest {
     }
 
     @Test
+    fun fourBrightCornerOverlaysDoNotHideBlackTransitionsOrChangeSceneSignatures() {
+        for (background in listOf(0, 80)) {
+            val clean = adPicture(0) { _, _ -> background }
+            val overlay = adPicture(0) { x, y ->
+                if (x !in 3..5 && y !in 2..5) 255 else background
+            }
+            assertEquals(clean, overlay)
+        }
+    }
+
+    @Test
     fun reusingSparseOcrFramesDoesNotWidenTheShotDetectionThreshold() {
         val black = adPicture(0) { _, _ -> 0 }
         val bright = adPicture(1_500) { x, _ -> 50 + x * 8 }

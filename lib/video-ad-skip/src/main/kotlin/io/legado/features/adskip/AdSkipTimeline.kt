@@ -17,11 +17,6 @@ fun mergeAdSegments(segments: List<AdSegment>): List<AdSegment> {
 
 class AdSkipTimeline(segments: List<AdSegment> = emptyList()) {
     companion object {
-        /**
-         * 同一段广告在不同检测轮次里起点可能有 1~2 秒抖动（OCR 首帧、音频首帧不一致）。
-         * 允许这么大的邻接近似，避免把"延长后的同一段广告"当成新广告再跳一次。
-         */
-        private const val ADJOIN_TOLERANCE_MS = 2_000L
         private const val MAX_CONSUMED = 32
     }
 
@@ -44,10 +39,16 @@ class AdSkipTimeline(segments: List<AdSegment> = emptyList()) {
         segments = mergeAdSegments(newSegments)
     }
 
-    /** 该段是否已被跳过（含相邻抖动）。供直接跳转路径判断是否重复处理同一广告。 */
+    /** 该段是否已被跳过。供直接跳转路径判断是否重复处理同一广告。 */
     fun isConsumed(segment: AdSegment): Boolean = consumed.any { done ->
-        done.startMs - ADJOIN_TOLERANCE_MS < segment.endMs &&
-            segment.startMs < done.endMs + ADJOIN_TOLERANCE_MS
+        done.startMs < segment.endMs && segment.startMs < done.endMs
+    }
+
+    /** 已确认的片头单独处理，避免与更长的疑似区间合并。 */
+    fun automaticOpening(
+        opening: AdSegment?, positionMs: Long, detectionEnabled: Boolean, undone: Boolean,
+    ): AdSegment? = opening?.takeIf {
+        detectionEnabled && !undone && it.startMs == 0L && positionMs in 0L until (it.endMs - 1_500L) && !isConsumed(it)
     }
 
     /** 只查看覆盖该位置且尚未跳过的段，不消费；用于比较多个跳过来源的终点优先级。 */
@@ -61,7 +62,7 @@ class AdSkipTimeline(segments: List<AdSegment> = emptyList()) {
     fun segmentAt(positionMs: Long): AdSegment? = peekSegmentAt(positionMs)?.also(::consume)
 
     /**
-     * 把 [startMs, endMs) 整段记为已跳过。之后任何与之重叠（或紧邻）的段都不会
+     * 把 [startMs, endMs) 整段记为已跳过。之后任何与之重叠的段都不会
      * 再触发自动跳转，即使检测随后把终点修正得更远。
      */
     fun consume(startMs: Long, endMs: Long) {

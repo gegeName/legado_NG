@@ -79,7 +79,7 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
                     }
                 }
                 VideoSettingsSection("广告跳过") {
-                    VideoSettingsSwitchRow("自动识别并跳过广告", "识别播放源的广告标记和视频画面里的广告倒计时", playback.detectAds,
+                    VideoSettingsSwitchRow("自动识别并跳过广告", "识别广告标记和倒计时，跨视频自动跳过已确认的相同片头广告", playback.detectAds,
                         onCheckedChange = VideoPlaybackBridge::setAdDetection)
                     VideoSettingsDivider()
                     VideoSettingsSwitchRow("预扫内嵌广告", "缓冲充足时向前扫描，匹配已标记广告的声音", playback.previewAds,
@@ -101,14 +101,14 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
                         context.toastOnUi("检测灵敏度：${sensitivityLabels[next]}")
                     }
                     VideoSettingsDivider()
-                    VideoSettingsValueRow("已学习的广告", "清除", "只保存声音特征，下次按当前片源重新定位") {
+                    VideoSettingsValueRow("已学习的广告", "清除", "清除广告声音、文案特征和已保存的跳过区间") {
                         VideoPlaybackBridge.clearLearnedAds()
-                        context.toastOnUi("已清除广告声音特征")
+                        context.toastOnUi("已清除广告学习记录")
                     }
                     VideoSettingsDivider()
                     VideoSettingsValueRow(
                         if (playback.adMarkStart == null) "标记广告开始" else "标记广告结束",
-                        "使用当前进度", "拖到广告边界后标记，仅本次播放有效") {
+                        "使用当前进度", "拖到广告边界后标记，匹配到相同广告时可复用") {
                         context.toastOnUi(VideoPlaybackBridge.markAdBoundary())
                         onDismiss()
                     }

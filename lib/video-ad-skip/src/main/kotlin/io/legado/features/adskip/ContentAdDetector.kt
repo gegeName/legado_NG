@@ -13,7 +13,7 @@ object ContentAdDetector {
     private const val MISSING_AUDIO = -1
     private val allBands = 0..6
 
-    data class Picture(val positionMs: Long, val black: Boolean, val signature: Long)
+    data class Picture(val positionMs: Long, val black: Boolean, val signature: Long, val brightness: Int = 0)
 
     fun learn(segment: AdSegment, audio: Map<Long, Int>): List<Int>? {
         if (segment.endMs - segment.startMs !in MIN_AD_MS..MAX_AD_MS) return null
@@ -50,14 +50,25 @@ object ContentAdDetector {
                 if (!matchesPart(sample, audio, start, 0, 8) ||
                     !matchesPart(sample, audio, start, sample.size - 8, sample.size)) continue
                 if (!matchesPart(sample, audio, start, 0, sample.size)) continue
-                // Leave an extra sample inside each matched edge for rounding and seek accuracy.
-                val range = AdSegment(start + AUDIO_STEP_MS, start + (sample.size - 1) * AUDIO_STEP_MS)
+                // learn() trims both edges. The last sample covers a full step, not just its start.
+                val aligned = (start until start + AUDIO_STEP_MS step 25L).filter { offset ->
+                    offset + (sample.size - 1) * AUDIO_STEP_MS in audio && matchesPart(sample, audio, offset, 0, sample.size)
+                }.minByOrNull { offset ->
+                    sample.indices.sumOf { index ->
+                        val value = audio[offset + index * AUDIO_STEP_MS]
+                        if (value == null || sample[index] < 0) 105 else distance(sample[index], value)
+                    }
+                } ?: start
+                val range = AdSegment((aligned - EDGE_MS).coerceAtLeast(0), aligned + sample.size * AUDIO_STEP_MS + EDGE_MS)
                 matches += range
                 nextStart = range.endMs
             }
         }
         return mergeAdSegments(matches)
     }
+
+    fun learnTail(segment: AdSegment, audio: Map<Long, Int>): List<Int> =
+        learn(AdSegment(maxOf(segment.startMs, segment.endMs - 6_000L), segment.endMs), audio).orEmpty()
 
     fun suggest(pictures: List<Picture>, audio: Map<Long, Int>): List<AdSegment> {
         val candidates = mutableListOf<AdSegment>()
@@ -100,13 +111,22 @@ object ContentAdDetector {
         pictures: List<Picture>,
         audio: Map<Long, Int>,
         hintMs: Long? = null,
+        lastTextMs: Long = startMs,
+        expectedEndMs: Long? = null,
     ): Long? {
         val candidates = findAdEndCandidates(startMs, pictures, audio)
+        if (expectedEndMs != null) {
+            val lower = maxOf(lastTextMs, hintMs ?: startMs, expectedEndMs - 3_000L)
+            val cut = findDirectCut(startMs, pictures, lower, limitWindow = false)
+            return (candidates + listOfNotNull(cut)).filter { it > lower && abs(it - expectedEndMs) <= 3_000L }
+                .minByOrNull { abs(it - expectedEndMs) }
+        }
         if (hintMs != null) {
             return candidates.lastOrNull { it > hintMs && it - hintMs <= HINT_WINDOW_MS }
                 ?: findDirectCutAfterHint(startMs, pictures, hintMs)
         }
-        return candidates.firstOrNull() ?: findDirectCutFromStart(startMs, pictures)
+        return candidates.firstOrNull { it > lastTextMs }
+            ?: findDirectCut(startMs, pictures, lastTextMs, limitWindow = false)
     }
 
     /**
@@ -117,9 +137,6 @@ object ContentAdDetector {
     private fun findDirectCutAfterHint(startMs: Long, pictures: List<Picture>, hintMs: Long): Long? =
         findDirectCut(startMs, pictures, maxOf(startMs, hintMs), limitWindow = true)
 
-    private fun findDirectCutFromStart(startMs: Long, pictures: List<Picture>): Long? =
-        findDirectCut(startMs, pictures, startMs, limitWindow = false)
-
     private fun findDirectCut(
         startMs: Long,
         pictures: List<Picture>,
@@ -127,31 +144,34 @@ object ContentAdDetector {
         limitWindow: Boolean,
     ): Long? {
         val timeline = pictures.asSequence()
-            .filter { it.positionMs >= afterMs }
+            .filter { it.positionMs >= startMs }
             .sortedBy { it.positionMs }.toList()
         // 切点后要看到至少 3 帧稳定画面，才能把「一次切换」和「广告内部抖动」区分开。
-        for (i in 1..timeline.size - 4) {
+        for (i in 3..timeline.size - 4) {
             val prev = timeline[i - 1]
             val next = timeline[i]
             if (next.positionMs - prev.positionMs !in 1..650) continue
             if (prev.black || next.black) continue
             val diff = (prev.signature xor next.signature).countOneBits()
             if (diff < 28) continue
-            val after = timeline.drop(i + 1).take(3)
-            if (after.size < 3) continue
+            val before = timeline.subList(i - 3, i)
+            if (before.any { it.black } || before.zipWithNext().any { (a, b) ->
+                    b.positionMs - a.positionMs !in 1..650 || (a.signature xor b.signature).countOneBits() < 8
+                }) continue
+            val after = timeline.subList(i + 1, i + 4)
+            if (after.first().positionMs - next.positionMs !in 1..650 ||
+                after.any { it.black || (it.signature xor next.signature).countOneBits() >= 12 }) continue
             if (after.zipWithNext().any { (a, b) -> b.positionMs - a.positionMs !in 1..650 }) continue
             // 后续画面彼此接近（稳定），且明显不同于切点前的广告画面。
             if (after.zipWithNext().any { (a, b) -> (a.signature xor b.signature).countOneBits() >= 12 }) continue
             if (after.any { (it.signature xor prev.signature).countOneBits() < 28 }) continue
             val end = next.positionMs
             if (end - startMs !in MIN_AD_MS..MAX_AD_MS) continue
-            if (limitWindow && end - afterMs > HINT_WINDOW_MS) continue
+            if (end <= afterMs || limitWindow && end - afterMs > HINT_WINDOW_MS) continue
             return end
         }
         return null
     }
-
-
 
     /**
      * 只有视觉/音频/缓存给出的 [strongEnd] 能作为跳转终点；[lowerBoundMs] 只是文案消失
@@ -180,9 +200,8 @@ object ContentAdDetector {
             val resumes = timeline.any {
                 it.positionMs > blackFrom && !it.black && it.positionMs - blackFrom <= 3_000
             }
-            val endsHere = blackFrom == timeline.last().positionMs
             val length = blackFrom - startMs
-            if ((resumes || endsHere) && length in MIN_AD_MS..MAX_AD_MS) found += blackFrom
+            if (resumes && length in MIN_AD_MS..MAX_AD_MS) found += blackFrom
         }
 
         for (i in 1 until timeline.size) {
@@ -201,6 +220,7 @@ object ContentAdDetector {
             val next = timeline[i]
             if (next.positionMs - prev.positionMs !in 1..650) continue
             if (prev.black || next.black) continue
+            if (prev.positionMs - timeline[i - 2].positionMs !in 1..650 || timeline[i - 2].black) continue
             val adSignature = timeline[i - 2].signature
             if ((adSignature xor prev.signature).countOneBits() >= 12) continue
             if ((prev.signature xor next.signature).countOneBits() < 20) continue
@@ -208,10 +228,10 @@ object ContentAdDetector {
             if (after.size < 3) continue
             if (after[0].positionMs - next.positionMs !in 1..650) continue
             if (after.zipWithNext().any { (a, b) -> b.positionMs - a.positionMs !in 1..650 }) continue
-            if (after.any { (it.signature xor adSignature).countOneBits() < 20 }) continue
+            if (after.any { it.black || (it.signature xor adSignature).countOneBits() < 20 }) continue
             if (after.zipWithNext().none { (a, b) -> (a.signature xor b.signature).countOneBits() >= 10 }) continue
             val end = next.positionMs
-            if (end - startMs in MIN_AD_MS..MAX_AD_MS) found += end + EDGE_MS
+            if (end - startMs in MIN_AD_MS..MAX_AD_MS) found += end
         }
         return found.distinct().sorted()
     }
@@ -244,6 +264,9 @@ object ContentAdDetector {
 
     private fun agrees(expected: Int, actual: Int): Boolean {
         if (expected == NO_SOUND || actual == NO_SOUND) return expected == actual
-        return allBands.sumOf { band -> abs((expected shr (4 * band) and 15) - (actual shr (4 * band) and 15)) } <= 9
+        return distance(expected, actual) <= 9
     }
+
+    private fun distance(expected: Int, actual: Int): Int =
+        allBands.sumOf { band -> abs((expected shr (4 * band) and 15) - (actual shr (4 * band) and 15)) }
 }

@@ -42,18 +42,12 @@ class AdCopyDetector {
     fun filterCornerText(lines: Iterable<PositionedLine>): List<String> =
         lines.filterNot(::isCornerBadge).map { it.text }
 
-    private fun isCornerBadge(line: PositionedLine): Boolean {
+    fun isCornerBadge(line: PositionedLine): Boolean {
         if (line.width <= 0f || line.height <= 0f) return false
-        if (line.width > MAX_BADGE_WIDTH || line.height > MAX_BADGE_HEIGHT) return false
-        val nearSide = line.centerX <= EDGE_RATIO || line.centerX >= 1f - EDGE_RATIO
-        val nearEdge = line.centerY <= EDGE_RATIO || line.centerY >= 1f - EDGE_RATIO
+        if (line.width > 0.50f || line.height > 0.30f) return false
+        val nearSide = line.centerX <= 0.30f || line.centerX >= 0.70f
+        val nearEdge = line.centerY <= 0.28f || line.centerY >= 0.72f
         return nearSide && nearEdge
-    }
-
-    private companion object {
-        const val MAX_BADGE_WIDTH = 0.36f
-        const val MAX_BADGE_HEIGHT = 0.22f
-        const val EDGE_RATIO = 0.22f
     }
 
     // 博彩/推广业务词：正片字幕几乎不会出现，单条即为强证据。

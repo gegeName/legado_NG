@@ -52,7 +52,10 @@ data class AdDetectionParams(
     }
 }
 
-class AdCountdownDetector(private var params: AdDetectionParams = AdDetectionParams.STANDARD) {
+class AdCountdownDetector(
+    private var params: AdDetectionParams = AdDetectionParams.STANDARD,
+    private val corner: Boolean = false,
+) {
     private data class Reading(val positionMs: Long, val seconds: Int)
 
     fun configure(value: AdDetectionParams) {
@@ -70,6 +73,7 @@ class AdCountdownDetector(private var params: AdDetectionParams = AdDetectionPar
         Regex("^(?:ad|advertisement)(?:endsin|timeleft|remaining|:)?$countdown$", RegexOption.IGNORE_CASE),
     )
     private var previous: Reading? = null
+    private var decreasing = false
     val hasCandidate: Boolean get() = previous != null
 
     fun inspect(positionMs: Long, durationMs: Long, lines: Iterable<String>): AdSegment? {
@@ -83,8 +87,16 @@ class AdCountdownDetector(private var params: AdDetectionParams = AdDetectionPar
         val elapsed = positionMs - (first?.positionMs ?: positionMs)
         if (first != null && first.seconds == seconds && elapsed in 1..1_500) return null
         previous = Reading(positionMs, seconds)
+        val tolerance = if (corner) 750L else params.pairingToleranceMs
         if (first == null || elapsed !in 700..7_000 || seconds >= first.seconds ||
-            abs(elapsed - (first.seconds - seconds) * 1_000L) > params.pairingToleranceMs) return null
+            abs(elapsed - (first.seconds - seconds) * 1_000L) > tolerance) {
+            decreasing = false
+            return null
+        }
+        if (corner && !decreasing) {
+            decreasing = true
+            return null
+        }
 
         val remainingMs = seconds * 1_000L
         if (positionMs < 0 || positionMs >= durationMs - remainingMs || remainingMs < 2_000) return null
@@ -92,7 +104,10 @@ class AdCountdownDetector(private var params: AdDetectionParams = AdDetectionPar
         return AdSegment(positionMs, positionMs + remainingMs)
     }
 
-    fun reset() { previous = null }
+    fun reset() {
+        previous = null
+        decreasing = false
+    }
 
     private fun readSeconds(line: String): Int? {
         val compact = line.filterNot(Char::isWhitespace)

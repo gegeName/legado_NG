@@ -23,6 +23,10 @@ import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.video.PlaceholderSurface
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import io.legado.features.adskip.AdCopyDetector
 import io.legado.features.adskip.AdSegment
 import io.legado.features.adskip.ContentAdDetector
 import kotlinx.coroutines.CompletableDeferred
@@ -41,6 +45,7 @@ import kotlin.time.Duration.Companion.milliseconds
 /** Runs a single bounded, silent scan alongside the main player. */
 @SuppressLint("UnsafeOptInUsageError")
 internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?) {
+    private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     private val worker by lazy { Handler(HandlerThread("video-ad-preview").apply { start() }.looper) }
 
     companion object {
@@ -57,9 +62,10 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
 
     suspend fun scanForward(
         media: VideoAdPreviewMedia, range: AdSegment, picture: Boolean, cacheOnly: Boolean,
+        inspectCopy: Boolean = false,
     ): Result? = withTimeoutOrNull((if (picture) 14_000L else 8_000L).milliseconds) {
         scan(media, range, picture, openingTemplates = emptyList(), cacheOnly = cacheOnly,
-            maxReadBytes = if (cacheOnly) DEFAULT_READ_BYTES else 6L * 1024 * 1024)
+            inspectCopy = inspectCopy, maxReadBytes = if (cacheOnly) DEFAULT_READ_BYTES else 6L * 1024 * 1024)
     }
 
     suspend fun learnAudio(media: VideoAdPreviewMedia, range: AdSegment, cacheOnly: Boolean): Result? =
@@ -71,7 +77,7 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
 
     private suspend fun scan(
         media: VideoAdPreviewMedia, range: AdSegment, picture: Boolean, openingTemplates: List<List<Int>>,
-        cacheOnly: Boolean, maxReadBytes: Long = DEFAULT_READ_BYTES,
+        cacheOnly: Boolean, maxReadBytes: Long = DEFAULT_READ_BYTES, inspectCopy: Boolean = false,
     ): Result? {
         var scan: Scan? = null
         val trace = performance()
@@ -82,7 +88,7 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
         }
         try {
             return suspendCancellableCoroutine { continuation ->
-                val current = Scan(media, range, picture, openingTemplates, cacheOnly, maxReadBytes, trace?.previewBytes) { result ->
+                val current = Scan(media, range, picture, openingTemplates, cacheOnly, maxReadBytes, trace?.previewBytes, inspectCopy) { result ->
                     if (continuation.isActive) continuation.resume(result)
                 }
                 scan = current
@@ -110,6 +116,7 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
         val audio: Map<Long, Int>,
         val pictures: List<ContentAdDetector.Picture>,
         val matches: List<AdSegment> = emptyList(),
+        val copyReadings: Map<Long, Boolean> = emptyMap(),
     )
 
     private inner class Scan(
@@ -120,6 +127,7 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
         private val cacheOnly: Boolean,
         private val maxReadBytes: Long,
         private val networkBytes: VideoNetworkBytes?,
+        inspectCopy: Boolean,
         private val complete: (Result?) -> Unit,
     ) : Player.Listener {
         private val openingScan = openingTemplates.isNotEmpty()
@@ -128,7 +136,7 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
         private var surface: PlaceholderSurface? = null
         private var finished = false
         private val audio = PreviewAudio()
-        private val frames = PreviewPictures()
+        private val frames = PreviewPictures(inspectCopy)
         private val checkCompletion = object : Runnable {
             override fun run() {
                 val current = player ?: return
@@ -232,7 +240,8 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
                 complete(null)
                 return
             }
-            complete(Result(signatures, pictures, ContentAdDetector.match(openingTemplates, signatures)))
+            complete(Result(signatures, pictures, ContentAdDetector.match(openingTemplates, signatures),
+                frames.copySnapshot().mapKeys { it.key + range.startMs }))
         }
 
         fun stop() {
@@ -267,7 +276,39 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
         fun wrap(output: AudioSink): AudioSink = tap.wrap(output, forcePcm = true)
     }
 
-    private class PreviewPictures : ByteBufferGlEffect.Processor<Unit> {
+    private inner class PreviewPictures(private val inspectCopy: Boolean) : ByteBufferGlEffect.Processor<Unit> {
+        private val readings = mutableMapOf<Long, Boolean>()
+        private val detector = if (inspectCopy) AdCopyDetector() else null
+        private var lastReadMs = -1_000L
+        @Volatile private var busy = false
+
+        fun copySnapshot() = synchronized(readings) { readings.toMap() }
+
+        private fun readCopy(image: ByteBufferGlEffect.Image, position: Long) {
+            val copy = detector ?: return
+            if (busy || position - lastReadMs < 650) return
+            lastReadMs = position
+            val bitmap = image.copyToBitmap()
+            busy = true
+            try {
+                recognizer.process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener { task ->
+                    try {
+                        if (task.isSuccessful) {
+                            val lines = task.result.adTextBlocks(bitmap.width.toFloat(), bitmap.height.toFloat())
+                            val visible = copy.inspect(copy.filterCornerText(lines.flatten()), 3) != null
+                            synchronized(readings) { readings[position] = visible }
+                        }
+                    } finally {
+                        bitmap.recycle()
+                        busy = false
+                    }
+                }
+            } catch (_: RuntimeException) {
+                bitmap.recycle()
+                busy = false
+            }
+        }
+
         private val pictures = mutableListOf<ContentAdDetector.Picture>()
 
         fun snapshot(): List<ContentAdDetector.Picture> = synchronized(pictures) { pictures.toList() }
@@ -281,7 +322,9 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             region = GlRect(inputWidth, inputHeight)
-            return Size(9, 8)
+            if (!inspectCopy) return Size(9, 8)
+            val scale = 480f / maxOf(inputWidth, inputHeight)
+            return Size((inputWidth * scale).toInt().coerceAtLeast(9), (inputHeight * scale).toInt().coerceAtLeast(8))
         }
 
         override fun getScaledRegion(presentationTimeUs: Long): GlRect = region
@@ -291,7 +334,12 @@ internal class VideoAdPreview(private val performance: () -> VideoAdPerformance?
             if (position - lastPictureMs >= 240) {
                 lastPictureMs = position
                 val pixels = image.pixelBuffer
-                val picture = adPicture(position) { x, y -> luma(pixels, y * 9 + x) }
+                val picture = adPicture(position) { x, y ->
+                    val row = image.height - 1 - (2 * y + 1) * image.height / 16
+                    val col = (2 * x + 1) * image.width / 18
+                    luma(pixels, row * image.width + col)
+                }
+                readCopy(image, position)
                 synchronized(pictures) { pictures += picture }
             }
             return Futures.immediateFuture(Unit)

@@ -27,6 +27,7 @@ import io.legado.features.adskip.AdSkipCache
 import io.legado.features.adskip.AdSegment
 import io.legado.features.adskip.AdSkipTimeline
 import io.legado.features.adskip.ContentAdDetector
+import io.legado.features.adskip.CopyAdLocator
 import io.legado.features.adskip.HlsAdBreaks
 import io.legado.features.adskip.mergeAdSegments
 import io.legado.features.preload.AdPreviewPolicy
@@ -86,15 +87,6 @@ data class VideoPlaybackState(
 object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     /** 跳过后的决策冷却：给各检测源留出收敛时间，避免同一广告被多次跳转。 */
     private const val SKIP_DECISION_COOLDOWN_MS = 2_000L
-    /** 文案消失后再给视觉转场一点确认时间；超时就收起「正在定位」并跳到安全落点。 */
-    private const val COPY_END_GRACE_MS = 6_000L
-    /**
-     * 挂起跳过的最长挂钟时间。无论播放位置是否推进、是否找到终点，到点必须收起提示。
-     * 这是 loading 不会挂在正片上的最后保险。
-     */
-    private const val SKIP_LOCATE_WALL_TIMEOUT_MS = 12_000L
-    /** 广告已经播过这个安全落点后，就只收起提示，绝不再向前 seek。 */
-    private const val AD_SETTLED_TAIL_MS = 1_500L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(VideoPlaybackState(
@@ -179,15 +171,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val adPreview = VideoAdPreview { adPerformance }
     private val adTemplates by lazy { AdAudioTemplates(adPreferences) }
     /** 用户确认跳过的广告区间缓存：按完整 URL（含集数参数）命中，下次直接跳、不再检测。 */
-    private const val SKIP_CACHE_PREF_KEY = "ad_skip_intervals_v1"
+    private const val SKIP_CACHE_PREF_KEY = "ad_skip_intervals_v2"
     private val adSkipCache by lazy {
         AdSkipCache().also { it.load(adPreferences.getString(SKIP_CACHE_PREF_KEY, null).orEmpty()) }
     }
-    /**
-     * 跨片源广告特征缓存：按文案签名记住广告时长，同一段片头广告在多部电影开头出现时，
-     * 高置信命中（域名或两个强业务词）自动跳过，单通用词只落定终点并提示手动跳过。
-     * 与 URL key 缓存互补（前者精确到集，后者跨片源），不再重复 OCR 找终点。
-     */
+    /** 跨片源按主体文案匹配，片头结束时间不随首次识别位置后移。 */
     private const val SHARED_AD_PREF_KEY = "ad_shared_ads_v1"
     private val sharedAdCache by lazy {
         AdSharedAdCache().also { it.load(adPreferences.getString(SHARED_AD_PREF_KEY, null).orEmpty()) }
@@ -233,16 +221,16 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var frameAds = emptyList<AdSegment>()
     private var copySuspicions = emptyList<AdSegment>()
     private var copyBoundaryJob: Job? = null
-    /** 当前已落定的精确终点属于哪条广告（用 startMs 绑定，避免串集/串段复用旧终点）。 */
-    private var copyEndStart: Long? = null
-    /** 前置预扫/缓存/画面转场给出的强终点，只有它可以作为跳转落点。 */
-    private var copyAdEnd: Long? = null
-    /** 文案消失时间只是下界：只能否决更早的视觉边界，绝不能单独作为终点。 */
+    private var copyLastTextMs = 0L
     private var copyLowerBound: Long? = null
-    private var copyLowerBoundStart: Long? = null
     private var copySkipWatchdog: Job? = null
-    private var pendingCopySkip = false
-    private var pendingCopyStart: Long? = null
+    private var copyRequest: CopyAdLocator? = null
+    private var sharedAttempted = false
+    private var copyGuard: CopyAdLocator? = null
+    private var reusableOpening: AdSegment? = null
+    private var manualSignature = emptySet<String>()
+    private var lastCopyEvidence: Pair<AdSegment, Set<String>>? = null
+    private val pendingCopySkip get() = copyRequest != null
     /** 刚执行过跳过的目标点；seek 完成前禁止再做跳过决策，避免同一次广告被跳两次。 */
     private var skipSeekTarget: Long? = null
     private var skipSeekAt = 0L
@@ -279,6 +267,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             current.error != null || current.duration <= 0 || !manager.canSeek
         ) return
         interruptBackgroundVideo()
+        resetCopyAd()
         frameAdScanner.reset()
         val target = position.coerceIn(0, current.duration - 1)
         manager.scrubConfig()?.let { config ->
@@ -554,7 +543,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 if (!maybeSkipAd()) {
                     inspectAdFrame()
                     inspectPlaybackSamples()
-                    if (canStartBackground && !NgVideoPreload.hasBackgroundWork) {
+                    if (canStartBackground && !pendingCopySkip && !NgVideoPreload.hasBackgroundWork) {
                         if (!adScanBusy && !updateCacheFill()) {
                             inspectUpcomingAds()
                             if (!adScanBusy) NgVideoPreload.update()
@@ -577,7 +566,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     }
                     framePreview.fill(current.duration, manager.timelineSegments(), manager.hlsDiskCache)
                     if (!playWhenReady && !manager.warming && !NgVideoPreload.hasBackgroundWork &&
-                        previewJob?.isActive != true && adLearningJob?.isActive != true
+                        !adScanBusy
                     ) framePreview.prefetchSource() else framePreview.stopPrefetch()
                 } else framePreview.stopPrefetch()
                 if (!current.ended && recovery.stalled(SystemClock.elapsedRealtime(), current.position,
@@ -604,6 +593,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
     override fun onVideoPause() {
         interruptBackgroundVideo(cancelLearning = adLearningScanning)
+        clearPendingCopySkip()
         frameAdScanner.reset()
         NgVideoPreload.clear()
         playWhenReady = false
@@ -649,6 +639,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         framePreview.stopPrefetch()
         interruptBackgroundVideo(cancelLearning = adLearningScanning)
         frameAdScanner.reset()
+        resetCopyAd()
         playbackPictures = emptyList()
         clearAdSkipNotice()
         setSuspectedAd(null)
@@ -760,6 +751,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         skipSeekTarget = null
         frameAdScanner.reset()
         resetCopyAd()
+        lastSkippedSignature = emptySet()
+        manualSignature = emptySet()
+        lastCopyEvidence = null
         manualAds = emptyList()
         frameAds = emptyList()
         cachedAdSegments = emptyList()
@@ -776,7 +770,10 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
 
     private fun rebuildAdTimeline() {
-        adTimeline.replace(manualAds + detectedAds.confirmed + frameAds + previewMatches + playbackMatches + cachedAdSegments)
+        val automatic = if (state.value.detectAds) {
+            detectedAds.confirmed + frameAds + previewMatches + playbackMatches + cachedAdSegments
+        } else emptyList()
+        adTimeline.replace(manualAds + automatic)
     }
 
     private fun validateAdPreviewIdentity() {
@@ -789,6 +786,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val snapshot = if (canScanHls()) manager.hlsAdPlaylist() else null
         if (session === hlsAdSession && snapshot === hlsAdPlaylist) return
         hlsAdJob?.cancel()
+        resetCopyAd()
+        frameAdScanner.reset()
         if (session !== hlsAdSession) {
             hlsAdSession = session
             hlsAdResults.clear()
@@ -845,6 +844,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         mutableState.update { it.copy(previewAds = enabled) }
         manager.setAdSampling(enabled && state.value.detectAds)
         if (!enabled) {
+            clearPendingCopySkip()
             adLearningJob?.cancel()
             clearPlaybackSamples()
             clearAdPreview()
@@ -859,6 +859,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     fun setAdSensitivity(level: Int) {
         val normalized = level.coerceIn(0, 2)
         adPreferences.edit().putInt("sensitivity", normalized).apply()
+        resetCopyAd()
         frameAdScanner.configure(AdDetectionParams.forLevel(normalized))
         mutableState.update { it.copy(adSensitivity = normalized) }
     }
@@ -869,9 +870,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         adSkipCache.clear()
         persistSkipCache()
         sharedAdCache.clear()
+        lastCopyEvidence = null
+        manualSignature = emptySet()
         persistSharedAdCache()
         cachedAdSegments = emptyList()
-        copySignatureKeys = emptySet()
+        resetCopyAd()
+        frameAdScanner.reset()
         clearPlaybackSamples()
         clearAdPreview()
         rebuildAdTimeline()
@@ -943,7 +947,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
 
     private fun inspectUpcomingAds() {
-        if (!state.value.previewAds || !canInspectAdFrame() || adScanBusy || adFrameVisible?.invoke() != true) return
+        if (pendingCopySkip || !state.value.previewAds || !canInspectAdFrame() || adScanBusy || adFrameVisible?.invoke() != true) return
         if (inspectOpeningAudio()) return
         val now = SystemClock.elapsedRealtime()
         if (now < previewNextAttempt) return
@@ -1039,7 +1043,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         return true
     }
 
-    private fun learnAdAudio(segment: AdSegment): String {
+    private fun learnAdAudio(segment: AdSegment, keys: Set<String>, markedAt: Long): String {
         val marked = "已标记广告位置，本次播放将跳过"
         if (!state.value.detectAds || !state.value.previewAds) {
             return "$marked。开启预扫内嵌广告后可学习声音"
@@ -1051,7 +1055,14 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val media = manager.adPreviewMedia()
         val played = manager.adAudioSnapshot()?.second.orEmpty()
         val scanned = if (media != null && previewIdentity == media.identity) previewAudio else emptyMap()
-        val cached = ContentAdDetector.learn(segment, scanned + played)
+        fun learn(samples: Map<Long, Int>): List<Int>? {
+            if (keys.isNotEmpty() && sharedAdCache.attachManualTail(keys, markedAt,
+                    ContentAdDetector.learnTail(segment, samples))) {
+                persistSharedAdCache()
+            }
+            return ContentAdDetector.learn(segment, samples)
+        }
+        val cached = learn(scanned + played)
         if (cached != null) {
             adTemplates.add(cached, currentSourceKey)
             return "$marked，已保存广告声音样本"
@@ -1071,12 +1082,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     while (manager.adSession === session && !canStartBackgroundVideo()) delay(500)
                     if (manager.adSession !== session || manager.adPreviewMedia()?.identity != media.identity) return@withTimeout null
                     val audio = manager.adAudioSnapshot()?.second.orEmpty()
-                    ContentAdDetector.learn(segment, audio)?.let { return@withTimeout it }
+                    learn(audio)?.let { return@withTimeout it }
                     val cacheOnly = media.cachedWindow(window, window.endMs - window.startMs) != null
                     adLearningScanning = true
                     try {
                         adPreview.learnAudio(media, window, cacheOnly = cacheOnly)
-                            ?.let { ContentAdDetector.learn(segment, it.audio) }
+                            ?.let { learn(it.audio) }
                     } finally {
                         adLearningScanning = false
                     }
@@ -1108,7 +1119,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val position = manager.currentPosition
         val duration = manager.duration
         if (frameAds.any { position >= it.startMs && position < it.endMs }) return
-        val collectPictures = state.value.previewAds || pendingCopySkip || copySuspicions.isNotEmpty()
+        val collectPictures = state.value.previewAds || pendingCopySkip || copySuspicions.any { position in it.startMs until it.endMs }
         val onPicture: ((ContentAdDetector.Picture) -> Unit)? = if (collectPictures) { picture ->
             playbackPictures = (playbackPictures.filter { it.positionMs != picture.positionMs } + picture).takeLast(120)
         } else null
@@ -1122,299 +1133,164 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             },
             onCopyAd = onCopyAd@{ segment, keys ->
                 if (!canCaptureAdFrame() || adFrameVisible?.invoke() != true) return@onCopyAd
-                val start = segment.startMs
-                if (keys.isNotEmpty()) copySignatureKeys = keys
-                if (copyEndStart != null && copyEndStart != start) clearCopyEnd()
-                val position = manager.currentPosition
                 val shared = sharedAdCache.findMatch(keys, System.currentTimeMillis())
-                if (shared != null) {
-                    val end = start + shared.durationMs
-                    if (end > position && end <= manager.duration) {
-                        val confirmed = adTimeline.peekSegmentAt(position)
-                        if (confirmed != null) {
-                            adPerformance?.detected("confirmed-priority", 1)
-                            maybeSkipAd()
-                            return@onCopyAd
-                        }
-                        copyEndStart = start
-                        copyAdEnd = end
-                        copyLowerBound = null
-                        copyLowerBoundStart = null
-                        copySuspicions = listOf(AdSegment(start, end))
-                        rebuildAdTimeline()
-                        if (shared.canAutoSkip) {
-                            if (skipDecisionBlocked()) return@onCopyAd
-                            skippedSuspicions += AdSegment(start, end)
-                            lastSkippedSignature = keys
-                            adPerformance?.detected("shared-ad-auto-skip", 1)
-                            skipAd(AdSegment(start, end), position)
-                        } else {
-                            adPerformance?.detected("shared-ad-hit", 1)
-                            maybeSkipAd()
-                        }
-                        return@onCopyAd
-                    }
+                val start = shared?.anchor(segment.startMs) ?: segment.startMs
+                val candidate = AdSegment(start, segment.endMs)
+                val clicked = state.value.adSkipPending
+                val previous = copySuspicions.firstOrNull()
+                val refine = pendingCopySkip && copyRequest?.needsUpdate(shared) == true
+                if (previous?.startMs != start) resetCopyAd() else if (refine) clearPendingCopySkip()
+                copySignatureKeys = keys
+                reusableOpening = if (start == 0L && shared?.reusableOpening == true) {
+                    val locator = copyRequest ?: CopyAdLocator(start, SystemClock.elapsedRealtime(), shared.durationMs, shared)
+                    locator.reusableOpeningAt(manager.currentPosition, manager.duration, position)
+                } else null
+                copyLastTextMs = position
+                copyLowerBound = null
+                copySuspicions = listOf(candidate)
+                lastCopyEvidence = candidate to keys
+                if (maybeSkipAd() || pendingCopySkip || skipDecisionBlocked() || adTimeline.isConsumed(candidate)) return@onCopyAd
+                if (clicked && previous != null && start <= previous.startMs) {
+                    locateCopyEnd(start)
+                } else if ((!sharedAttempted || refine) && !contentSkipUndone && shared != null && shared.canVerify &&
+                    (shared.strongIdentity || shared.tail.isNotEmpty())) {
+                    sharedAttempted = true
+                    adPerformance?.detected("shared-verify", 1)
+                    locateCopyEnd(start, shared)
                 }
-                val stale = preciseCopyEnd(start)
-                if (stale != null && stale <= position + 1_000L) {
-                    adPerformance?.detected("copy-end-stale", 1)
-                    clearCopyEnd()
-                }
-                val precise = preciseCopyEnd(start)
-                if (precise != null && precise > position) {
-                    copySuspicions = listOf(AdSegment(start, precise))
-                } else {
-                    copySuspicions = listOf(segment)
-                    refineCopyAdEnd(start)
+            },
+            onCopyAdEnd = { end ->
+                reusableOpening = null
+                copyLowerBound = end
+                copySuspicions = copySuspicions.map { segment ->
+                    AdSegment(segment.startMs, minOf(end + 8_000L, manager.duration).coerceAtLeast(segment.endMs))
                 }
                 maybeSkipAd()
             },
-            onCopyAdEnd = onCopyAdEnd@{ end ->
-                val start = copySuspicions.firstOrNull()?.startMs ?: return@onCopyAdEnd
-                if (end <= start) return@onCopyAdEnd
-                scope.launch {
-                    val session = manager.adSession
-                    val audio = manager.adAudioSnapshot()?.second.orEmpty()
-                    val pictures = playbackPictures
-                    val visualEnd = withContext(Dispatchers.Default) {
-                        ContentAdDetector.findAdEnd(start, pictures, audio, hintMs = end)
-                    }
-                    if (manager.adSession !== session) return@launch
-                    copyLowerBoundStart = start
-                    copyLowerBound = end
-                    val confirmed = visualEnd?.let { ContentAdDetector.reconcileEnd(it, end) }
-                        ?: if (copyEndStart == start) ContentAdDetector.reconcileEnd(copyAdEnd, end) else null
-                    if (confirmed == null || confirmed <= start) {
-                        if (copyEndStart == start) {
-                            copyEndStart = null
-                            copyAdEnd = null
-                        }
-                        val uiEnd = minOf(start + ContentAdDetector.MAX_AD_MS, manager.duration)
-                        if (uiEnd > start) copySuspicions = listOf(AdSegment(start, uiEnd))
-                        adPerformance?.detected("copy-lower-bound", 1)
-                        if (pendingCopySkip && pendingCopyStart == start) armCopySkipWatchdog(start)
-                        refineCopyAdEnd(start)
-                        maybeSkipAd()
-                        return@launch
-                    }
-                    copyAdEnd = confirmed
-                    copyEndStart = start
-                    copySuspicions = listOf(AdSegment(start, confirmed))
-                    adPerformance?.detected("copy-observed-end", 1)
-                    rebuildAdTimeline()
-                    finishCopySkip(start, confirmed)
-                    maybeSkipAd()
-                }
-            },
-            onCopyAdCancel = {
-                clearCopyEnd()
-                copySuspicions = emptyList()
-                copySignatureKeys = emptySet()
-                clearPendingCopySkip()
-                setSuspectedAd(null)
-                adPerformance?.detected("copy-watermark-cancel", 1)
-            },
+            onCopyAdCancel = { resetCopyAd() },
         )
     }
 
-    /**
-     * 只返回强终点；文案消失时间仅用于否决早于它的视觉边界，绝不能单独成为终点。
-     * 这修复了「24s 文案消失但后面仍是无切镜视频广告」被误跳到 24s 的问题。
-     */
-    private fun preciseCopyEnd(startMs: Long): Long? =
-        if (copyEndStart == startMs) ContentAdDetector.reconcileEnd(copyAdEnd, copyLowerBound) else null
-
-    /** 只有视觉转场/预扫/缓存给出的终点算强证据；纯文案消失需要继续等视觉确认。 */
-    private fun strongCopyEnd(startMs: Long): Long? =
-        if (copyEndStart == startMs) copyAdEnd else null
-
-    private fun clearCopyEnd() {
-        copyBoundaryJob?.cancel()
-        copyBoundaryJob = null
-        copyEndStart = null
-        copyAdEnd = null
-        copyLowerBound = null
-        copyLowerBoundStart = null
-    }
-
-    /**
-     * 文案命中后定位广告真正的结束边界。优先用实时 OCR 的「文案消失」信号；
-     * 没有时在后台用第二播放器快进扫描画面，找黑场转场或静态广告图→正片的切换。
-     */
-    private fun refineCopyAdEnd(startMs: Long) {
-        if (copyBoundaryJob?.isActive == true) return
-        if (copyEndStart == startMs && copyAdEnd != null) return
-        val media = manager.adPreviewMedia() ?: return
-        val session = manager.adSession
-        val cacheOnly = media.hasSegmentCache
-        val end = minOf(startMs + ContentAdDetector.MAX_AD_MS, manager.duration)
-        if (end - startMs < 6_000L) return
-        copyBoundaryJob = scope.launch {
-            val hint = if (copyLowerBoundStart == startMs) copyLowerBound else null
-            val result = adPreview.scanForward(media, AdSegment(startMs, end), picture = true, cacheOnly = cacheOnly)
-            if (!isActive || manager.adSession !== session || (copyEndStart != null && copyAdEnd != null)) {
-                settleCopyEndFailure(startMs)
-                return@launch
+    private fun locateCopyEnd(startMs: Long, automaticMatch: AdSharedAdCache.LengthMatch? = null) {
+        if (!state.value.previewAds) return
+        val nowMs = SystemClock.elapsedRealtime()
+        val shared = automaticMatch ?: sharedAdCache.findMatch(copySignatureKeys, System.currentTimeMillis())
+        val request = copyRequest ?: CopyAdLocator(startMs, nowMs, shared?.durationMs, shared)
+        if (automaticMatch == null) {
+            val position = manager.currentPosition
+            val opening = request.reusableOpeningAt(position, manager.duration, copyLastTextMs)
+            if (opening != null && copyLowerBound == null) {
+                adPerformance?.detected("shared-click", 1)
+                skipAd(opening, position, remember = true, force = true,
+                    signature = copySignatureKeys, reused = true)
+                return
             }
-            if (result == null) {
-                adPerformance?.detected("copy-end-fail", 1)
-                settleCopyEndFailure(startMs)
-                return@launch
+            if (pendingCopySkip) {
+                mutableState.update { it.copy(adSkipPending = true) }
+                return
             }
-            val visualEnd = withContext(Dispatchers.Default) {
-                ContentAdDetector.findAdEnd(startMs, result.pictures, result.audio, hintMs = hint)
-            }
-            if (!isActive || manager.adSession !== session || (copyEndStart != null && copyAdEnd != null)) {
-                settleCopyEndFailure(startMs)
-                return@launch
-            }
-            if (visualEnd == null) {
-                settleCopyEndFailure(startMs)
-                return@launch
-            }
-            val merged = ContentAdDetector.reconcileEnd(visualEnd, hint)
-            if (merged == null) {
-                settleCopyEndFailure(startMs)
-                return@launch
-            }
-            copyAdEnd = merged
-            copyEndStart = startMs
-            copySuspicions = listOf(AdSegment(startMs, merged))
-            adPerformance?.detected("copy-end", 1)
-            rebuildAdTimeline()
-            finishCopySkip(startMs, merged)
-            maybeSkipAd()
         }
-    }
-
-    /**
-     * 预扫没能定位终点：不假装成功跳到临时尾巴（那正是「跳完还在广告里」的根因）。
-     * 保留挂起状态，交给挂起轮询继续找精确终点。
-     */
-    private fun settleCopyEndFailure(startMs: Long) {
-        if (!pendingCopySkip || pendingCopyStart != startMs) return
-        armCopySkipWatchdog(startMs)
-    }
-
-    /**
-     * 挂起跳过：找精确终点（预扫/实时画面/缓存/文案下界）一次性跳到正片。
-     *
-     * 提示的生命周期由两条独立保险控制，任何一条命中都立即收起，绝不挂在正片上：
-     * 1. 广告其实已经播过去了（当前位置越过终点或文案下界）——只收提示，不向前 seek；
-     * 2. [SKIP_LOCATE_WALL_TIMEOUT_MS] 挂钟预算耗尽——不管播放位置是否推进都收提示。
-     * 这样即使广告和正片之间没有黑屏转场、终点找不到，也不会出现「正片出来了还在转圈」。
-     */
-    private fun armCopySkipWatchdog(startMs: Long) {
-        if (copySkipWatchdog?.isActive == true) return
+        copyGuard = request
         val session = manager.adSession
-        val wallDeadline = SystemClock.elapsedRealtime() + SKIP_LOCATE_WALL_TIMEOUT_MS
+        val identity = manager.adPreviewMedia()?.identity ?: return
+        copyRequest = request
+        mutableState.update { it.copy(adSkipPending = automaticMatch == null) }
+        stopCacheFill()
+        previewJob?.cancel()
+        NgVideoPreload.suspendBackground()
         copySkipWatchdog = scope.launch {
-            while (isActive) {
-                if (!pendingCopySkip || pendingCopyStart != startMs) return@launch
-                if (manager.adSession !== session) {
-                    clearPendingCopySkip()
-                    return@launch
-                }
-                val position = manager.currentPosition
-                val lowerBound = copyLowerBound?.takeIf { copyLowerBoundStart == startMs }
-                val strong = strongCopyEnd(startMs)
-
-                // 保险 1：终点已经播过去、或文案下界已过落版宽限期 → 广告自然结束，只收提示。
-                // 文案消失后常有几秒落版，因此下界要加宽限期再判「已播过」；宁可让广告尾巴
-                // 自然播完，也不能在正片里还往前 seek 或一直转圈。
-                val settledAt = strong?.minus(AD_SETTLED_TAIL_MS)
-                    ?: lowerBound?.plus(COPY_END_GRACE_MS)?.minus(AD_SETTLED_TAIL_MS)
-                if (settledAt != null && position >= settledAt) {
-                    adPerformance?.detected("copy-end-already-passed", 1)
-                    clearPendingCopySkip()
-                    return@launch
-                }
-                // 保险 2：挂钟预算耗尽，覆盖暂停/缓冲/拖动导致 position 不推进的情况。
-                if (SystemClock.elapsedRealtime() >= wallDeadline) {
-                    settleLocateTimeout(startMs, position, lowerBound)
-                    return@launch
-                }
-
-                if (strong != null && strong > position) {
-                    finishCopySkip(startMs, strong)
-                    return@launch
-                }
-                val audio = manager.adAudioSnapshot()?.second.orEmpty()
-                val visualEnd = withContext(Dispatchers.Default) {
-                    ContentAdDetector.findAdEnd(
-                        startMs, playbackPictures, audio,
-                        hintMs = if (copyLowerBoundStart == startMs) copyLowerBound else null,
-                    )
-                }
-                if (visualEnd != null && visualEnd - startMs in 5_000..ContentAdDetector.MAX_AD_MS) {
-                    val merged = ContentAdDetector.reconcileEnd(visualEnd, lowerBound)
-                    if (merged != null) {
-                        if (merged > position + AD_SETTLED_TAIL_MS) {
-                            copyAdEnd = merged
-                            copyEndStart = startMs
-                            copySuspicions = listOf(AdSegment(startMs, merged))
-                            adPerformance?.detected("copy-watch-end", 1)
-                            rebuildAdTimeline()
-                            finishCopySkip(startMs, merged)
-                        } else {
-                            // 找到的终点已经在身后：广告自然播完了，收提示即可。
-                            adPerformance?.detected("copy-visual-passed", 1)
-                            clearPendingCopySkip()
-                        }
+            try {
+                while (isActive && copyRequest === request && manager.adSession === session &&
+                    manager.adPreviewMedia()?.identity == identity && canInspectAdFrame()) {
+                    val now = SystemClock.elapsedRealtime()
+                    val lowerBound = copyLowerBound
+                    val lastTextMs = copyLastTextMs
+                    val position = manager.currentPosition
+                    if (request.expired(now) || !request.canStillSkip(position) ||
+                        lowerBound != null && position >= lowerBound + 8_000L) break
+                    val usePreview = previewIdentity == identity
+                    val pictures = playbackPictures + if (usePreview) previewPictures else emptyList()
+                    val audio = (if (usePreview) previewAudio else emptyMap()) + manager.adAudioSnapshot()?.second.orEmpty()
+                    val revision = request.revision
+                    val automatic = !state.value.adSkipPending
+                    val end = withContext(Dispatchers.Default) {
+                        request.locate(pictures, audio, lastTextMs, lowerBound, automatic)
+                    }
+                    if (request !== copyRequest || manager.adSession !== session || manager.adPreviewMedia()?.identity != identity) break
+                    if (lowerBound != copyLowerBound || revision != request.revision || automatic != !state.value.adSkipPending) continue
+                    val current = manager.currentPosition
+                    val target = request.confirmedTarget(SystemClock.elapsedRealtime(), current, end, copyLastTextMs)
+                    if (target != null && target <= manager.duration && manager.isPlaying) {
+                        val segment = AdSegment(request.startMs, target)
+                        if (automatic && (contentSkipUndone || skipDecisionBlocked() || adTimeline.isConsumed(segment))) break
+                        skippedSuspicions += segment
+                        adPerformance?.detected(if (automatic) "shared-verified" else "copy-end", 1)
+                        val tail = ContentAdDetector.learnTail(segment, audio)
+                        skipAd(segment, current, remember = true, force = !automatic, signature = copySignatureKeys, tail = tail)
                         return@launch
                     }
+                    if (end != null && end > copyLastTextMs && current >= end - 1_500L) break
+                    scanCopyWindow(request)
+                    delay(500)
                 }
-                if (copyBoundaryJob?.isActive != true) refineCopyAdEnd(startMs)
-                delay(300L.milliseconds)
+            } finally {
+                if (copyRequest === request) {
+                    adPerformance?.detected("copy-no-target", 1)
+                    if (state.value.adSkipPending) {
+                        sharedAttempted = true
+                        AppLog.put("未能确认广告结尾，已停止本次跳过", toast = true)
+                    }
+                    clearPendingCopySkip()
+                }
             }
         }
     }
 
-    /** 挂钟预算耗尽：有可信落点且仍在广告内才跳（可撤销），否则只收提示不 seek。 */
-    private fun settleLocateTimeout(startMs: Long, position: Long, lowerBound: Long?) {
-        if (!pendingCopySkip || pendingCopyStart != startMs) return
-        adPerformance?.detected("copy-locate-timeout", 1)
-        copyBoundaryJob?.cancel()
-        copyBoundaryJob = null
-        val target = (copyAdEnd?.takeIf { copyEndStart == startMs }
-            ?: lowerBound?.plus(COPY_END_GRACE_MS))
-            ?.coerceAtMost(manager.duration)
-        clearPendingCopySkip()
-        if (target != null && target > position + AD_SETTLED_TAIL_MS) {
-            skippedSuspicions += AdSegment(startMs, target)
-            skipAd(AdSegment(startMs, target), position, remember = true)
-        }
-    }
-
-    /** 拿到精确终点后一次性兑现挂起的跳过（若用户已点）。 */
-    private fun finishCopySkip(startMs: Long, end: Long) {
-        copySkipWatchdog?.cancel()
-        copySkipWatchdog = null
-        copyBoundaryJob?.cancel()
-        copyBoundaryJob = null
-        if (!pendingCopySkip || pendingCopyStart != startMs) return
-        clearPendingCopySkip()
-        val position = manager.currentPosition
-        if (position in startMs until end) {
-            skippedSuspicions += AdSegment(startMs, end)
-            skipAd(AdSegment(startMs, end), position, remember = true)
+    private fun scanCopyWindow(request: CopyAdLocator) {
+        if (!state.value.previewAds || adScanBusy || !canStartBackgroundVideo() ||
+            cacheFillJob?.isCompleted == false || NgVideoPreload.hasBackgroundWork || adFrameVisible?.invoke() != true) return
+        val media = manager.adPreviewMedia() ?: return
+        val now = SystemClock.elapsedRealtime()
+        val window = request.nextWindow(now, manager.currentPosition, manager.bufferedPosition, manager.duration) ?: return
+        val cacheOnly = media.cachedWindow(window, window.endMs - window.startMs) != null
+        if (!cacheOnly && media.hasSegmentCache && (!isWifiConnected() || connectivity.isActiveNetworkMetered)) return
+        val session = manager.adSession
+        copyBoundaryJob = scope.launch {
+            val samples = adPreview.scanForward(media, window, picture = true, cacheOnly = cacheOnly, inspectCopy = true)
+            if (!isActive || copyRequest !== request || manager.adSession !== session ||
+                manager.adPreviewMedia()?.identity != media.identity || !state.value.previewAds) return@launch
+            if (samples == null) {
+                request.failed(SystemClock.elapsedRealtime())
+                return@launch
+            }
+            if (previewIdentity != media.identity) clearAdPreview()
+            previewIdentity = media.identity
+            val oldest = request.startMs - 2_000L
+            previewAudio = previewAudio.filterKeys { it >= oldest } + samples.audio
+            previewPictures = (previewPictures + samples.pictures).filter { it.positionMs >= oldest }
+                .distinctBy { it.positionMs / 240 }.sortedBy { it.positionMs }
+            request.observe(samples.copyReadings)
+            request.scanned(window)
         }
     }
 
     private fun resetCopyAd() {
-        clearCopyEnd()
-        copySkipWatchdog?.cancel()
-        copySkipWatchdog = null
         clearPendingCopySkip()
+        copyLowerBound = null
+        copyLastTextMs = 0L
+        sharedAttempted = false
+        copyGuard = null
+        reusableOpening = null
         copySuspicions = emptyList()
         copySignatureKeys = emptySet()
-        lastSkippedSignature = emptySet()
+        setSuspectedAd(null)
     }
 
-    /** 统一清理挂起跳过状态，避免等待框残留或旧 watchdog 二次跳转。 */
     private fun clearPendingCopySkip() {
-        pendingCopySkip = false
-        pendingCopyStart = null
+        copyRequest = null
+        copySkipWatchdog?.cancel()
+        copySkipWatchdog = null
+        copyBoundaryJob?.cancel()
         mutableState.update { it.copy(adSkipPending = false) }
     }
 
@@ -1442,7 +1318,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         canInspectAdFrame() && !framePreview.state.value.visible && state.value.playing
 
     private val adScanBusy: Boolean
-        get() = previewJob?.isCompleted == false || adLearningJob?.isCompleted == false
+        get() = previewJob?.isCompleted == false || adLearningJob?.isCompleted == false || copyBoundaryJob?.isCompleted == false
 
     private fun bufferAheadMs(): Long =
         AdPreviewPolicy.bufferAheadMs(manager.currentPosition, manager.bufferedPosition, manager.playbackSpeed)
@@ -1479,6 +1355,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             openingAudioRetryAt = maxOf(openingAudioRetryAt, retryAt)
         }
         previewJob?.cancel()
+        copyBoundaryJob?.cancel()
         if (cancelLearning) adLearningJob?.cancel()
         NgVideoPreload.suspendBackground()
     }
@@ -1490,21 +1367,41 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val position = manager.currentPosition.coerceIn(0, duration)
         val start = state.value.adMarkStart
         if (start == null) {
+            manualSignature = lastCopyEvidence?.takeIf { (ad, _) -> position in ad.startMs until ad.endMs }
+                ?.second.orEmpty()
             interruptBackgroundVideo()
+            resetCopyAd()
             frameAdScanner.reset()
             mutableState.update { it.copy(adMarkStart = position) }
             return "已标记广告开始，拖动进度条后再标记结束"
         }
         if (position <= start) return "广告结束时间必须晚于开始时间"
         if (start == 0L && position == duration) return "请选择广告片段范围"
-        val segments = mergeAdSegments(manualAds + AdSegment(start, position))
+        val segment = AdSegment(start, position)
+        val segments = mergeAdSegments(manualAds.filterNot { it.startMs == start } + segment)
+        val now = System.currentTimeMillis()
+        val markedKeys = manualSignature
+        manualSignature = emptySet()
+        if (markedKeys.isNotEmpty() && sharedAdCache.remember(markedKeys, segment, now,
+                ContentAdDetector.learnTail(segment, manager.adAudioSnapshot()?.second.orEmpty()), manual = true)) {
+            persistSharedAdCache()
+        }
+        currentSkipCacheKey?.let { key ->
+            val stale = cachedAdSegments.filter { it.startMs < position && it.endMs > start }
+            if (stale.isNotEmpty()) {
+                stale.forEach { adSkipCache.forget(key, it.startMs) }
+                cachedAdSegments = cachedAdSegments - stale.toSet()
+                persistSkipCache()
+            }
+        }
         manualAds = segments
         rebuildAdTimeline()
         mutableState.update { it.copy(adMarkStart = null, manualAdCount = segments.size) }
-        return learnAdAudio(AdSegment(start, position))
+        return learnAdAudio(segment, markedKeys, now)
     }
 
     fun cancelAdMark() {
+        manualSignature = emptySet()
         mutableState.update { it.copy(adMarkStart = null) }
     }
 
@@ -1527,19 +1424,34 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         val position = manager.currentPosition
         if (manager.isPlaying && state.value.adMarkStart == null) {
-            val segment = adTimeline.peekSegmentAt(position)
-            if (segment != null && (!autoDetectOff || manualAds.any { it == segment })) {
+            val manual = manualAds.firstOrNull { position in it.startMs until it.endMs && !adTimeline.isConsumed(it) }
+            val opening = adTimeline.automaticOpening(reusableOpening, position, !autoDetectOff, contentSkipUndone)
+            if (manual == null && opening != null && opening.endMs <= manager.duration &&
+                canCaptureAdFrame() && adFrameVisible?.invoke() == true &&
+                copySuspicions.any { position in it.startMs until it.endMs }) {
+                adPerformance?.detected("shared-auto", 1)
+                skipAd(opening, position, remember = true, signature = copySignatureKeys, reused = true)
+                return true
+            }
+            val segment = manual ?: adTimeline.peekSegmentAt(position)?.takeIf { !autoDetectOff && allowsCopyJump(it) }
+            if (segment != null) {
                 skipAd(segment, position)
                 return true
             }
         }
         if (autoDetectOff) return false
-        val candidate = (copySuspicions + detectedAds.suspected + previewSuspicions + playbackSuspicions).firstOrNull {
-            state.value.adMarkStart == null && position >= it.startMs && position < it.endMs && it !in skippedSuspicions
+        val reusable = reusableOpening?.endMs?.let { it in (position + 1_501L)..manager.duration } == true
+        val copyCandidates = if (state.value.previewAds && copySuspicions.isNotEmpty() &&
+            (reusable || manager.adPreviewMedia() != null)) copySuspicions else emptyList()
+        val candidate = (copyCandidates + detectedAds.suspected + previewSuspicions + playbackSuspicions).firstOrNull {
+            state.value.adMarkStart == null && position >= it.startMs && position < it.endMs && it !in skippedSuspicions &&
+                (if (it in copyCandidates) copyGuard?.canStillSkip(position) != false else allowsCopyJump(it))
         }
         setSuspectedAd(candidate)
         return false
     }
+
+    private fun allowsCopyJump(segment: AdSegment): Boolean = copyGuard?.allowsTimelineJump(segment) != false
 
     private fun setSuspectedAd(segment: AdSegment?) {
         if (segment == suspectedAd) return
@@ -1551,23 +1463,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val segment = suspectedAd ?: return
         val position = manager.currentPosition
         if (position < segment.startMs || position >= segment.endMs) return
-        val copyStart = copySuspicions.firstOrNull { position in it.startMs until it.endMs }?.startMs
-            ?: copySuspicions.firstOrNull { it.startMs == segment.startMs }?.startMs
-        if (copyStart != null) {
-            val strong = strongCopyEnd(copyStart)
-            if (strong != null && strong > position + 1_000L) {
-                skippedSuspicions += AdSegment(copyStart, strong)
-                learnConfirmedAd(AdSegment(copyStart, strong))
-                skipAd(AdSegment(copyStart, strong), position, remember = true, force = true)
-                return
-            }
-            pendingCopySkip = true
-            pendingCopyStart = copyStart
-            mutableState.update { it.copy(adSkipPending = true) }
-            refineCopyAdEnd(copyStart)
-            armCopySkipWatchdog(copyStart)
+        if (segment in copySuspicions) {
+            if (state.value.previewAds) locateCopyEnd(segment.startMs)
             return
         }
+        if (!allowsCopyJump(segment)) return
         skippedSuspicions += segment
         learnConfirmedAd(segment)
         skipAd(segment, position, remember = true, force = true)
@@ -1620,6 +1520,10 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     /** 当前片源就绪后，从缓存读出区间注入时间线，实现零检测直接跳过。 */
     private fun loadCachedAdSegments() {
+        if (sharedAdCache.discardShiftedOpenings(adSkipCache, System.currentTimeMillis())) {
+            adPreferences.edit().putString(SKIP_CACHE_PREF_KEY, adSkipCache.serialize())
+                .putString(SHARED_AD_PREF_KEY, sharedAdCache.serialize()).apply()
+        }
         val key = currentSkipCacheKey
         cachedAdSegments = if (!state.value.detectAds || contentSkipUndone || key == null) {
             emptyList()
@@ -1651,26 +1555,25 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     private fun skipAd(
         segment: AdSegment, position: Long, remember: Boolean = false, force: Boolean = false,
+        signature: Set<String> = emptySet(), tail: List<Int> = emptyList(), reused: Boolean = false,
     ) {
         if (!state.value.detectAds && !force && !manualAds.any { it == segment }) return
         if (!force && skipDecisionBlocked()) return
         if (!force && adTimeline.isConsumed(segment)) return
-        val covering = adTimeline.peekSegmentAt(position)
-        val wanted = if (covering != null && covering.endMs > segment.endMs) covering.endMs else segment.endMs
-        val target = wanted.coerceAtMost(manager.duration)
+        val target = segment.endMs.coerceAtMost(manager.duration)
         if (target <= position) return
-        val start = minOf(segment.startMs, covering?.startMs ?: segment.startMs)
+        val start = segment.startMs
         adTimeline.consume(start, target)
-        copySkipWatchdog?.cancel()
-        copySkipWatchdog = null
-        clearPendingCopySkip()
-        setSuspectedAd(null)
+        lastSkippedSignature = emptySet()
         seekTo(target, exact = true)
         skipSeekTarget = target
         skipSeekAt = SystemClock.elapsedRealtime()
         adSkipUndo = position
         mutableState.update { it.copy(canUndoAdSkip = true) }
-        if (remember) rememberSkipInterval(AdSegment(start, target), position)
+        if (remember) {
+            if (reused) lastSkippedSignature = signature
+            rememberSkipInterval(AdSegment(start, target), position, if (reused) emptySet() else signature, tail)
+        }
         adSkipNotice = scope.launch {
             delay(5_000)
             adSkipUndo = null
@@ -1682,13 +1585,13 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
      * 用户确认跳过后把区间写入本地缓存。startMs 取跳转前位置所在段的起点，
      * endMs 取实际跳转终点；下次同一集直接跳过这段，不再做 OCR/预扫。
      */
-    private fun rememberSkipInterval(segment: AdSegment, position: Long) {
+    private fun rememberSkipInterval(segment: AdSegment, position: Long, signature: Set<String>, tail: List<Int>) {
         val now = System.currentTimeMillis()
-        if (copySignatureKeys.isNotEmpty() &&
-            sharedAdCache.remember(copySignatureKeys, AdSegment(segment.startMs, segment.endMs), now)
+        if (signature.isNotEmpty() &&
+            sharedAdCache.remember(signature, segment, now, tail, verified = true)
         ) {
             persistSharedAdCache()
-            lastSkippedSignature = copySignatureKeys
+            lastSkippedSignature = signature
             adPerformance?.detected("shared-ad-save", 1)
         }
         val key = currentSkipCacheKey ?: return

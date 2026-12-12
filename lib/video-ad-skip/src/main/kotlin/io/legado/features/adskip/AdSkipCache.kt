@@ -62,6 +62,12 @@ class AdSkipCache(
         return true
     }
 
+    internal fun discardExact(startMs: Long, endMs: Long, createdAt: Long) {
+        val stale = Record(startMs, endMs, createdAt)
+        sources.values.forEach { it.remove(stale) }
+        sources.entries.removeIf { it.value.isEmpty() }
+    }
+
     /** Remove the cached interval containing [positionMs] (the user undid a skip). */
     fun forget(key: String, positionMs: Long) {
         val kept = sources[key]?.filterNot { positionMs in it.startMs until it.endMs } ?: return
