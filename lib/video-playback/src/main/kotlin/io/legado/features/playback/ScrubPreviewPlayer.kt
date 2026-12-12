@@ -43,12 +43,13 @@ class ScrubPreviewPlayer(private val context: Context, private val log: (String)
     private var targetMs: Long? = null
     private var lastSeekMs: Long? = null
     private var lastSeekAt = 0L
+    private var waitingForFrame = false
     private val dispatchSeek = Runnable { seekLatest() }
     var onAvailableChanged: ((Boolean) -> Unit)? = null
-    var onRendered: ((Boolean) -> Unit)? = null
+    var onRendered: ((Long?) -> Unit)? = null
 
     val available get() = player != null && !failed
-    var frameRendered = false
+    var renderedPositionMs: Long? = null
         private set
 
     /** 同一视频复用播放器和已经准备的媒体源。 */
@@ -88,22 +89,27 @@ class ScrubPreviewPlayer(private val context: Context, private val log: (String)
                 val offset = if (index in 0 until timeline.periodCount) {
                     timeline.getPeriod(index, period).positionInWindowMs
                 } else 0L
-                framePositionMs = presentationTimeUs / 1_000L + offset
-                updateFrameVisibility()
+                val position = (presentationTimeUs / 1_000L + offset).coerceAtLeast(0L)
+                framePositionMs = position
+                publishFrame()
+                if (waitingForFrame && lastSeekMs?.let { abs(position - it) <= FRAME_TOLERANCE_MS } == true) {
+                    waitingForFrame = false
+                    scheduleSeek()
+                }
             }
         }
         created.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 if (player !== created || surface == null || failed) return
                 firstFrameRendered = true
-                updateFrameVisibility()
+                publishFrame()
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== created) return
                 failed = true
                 handler.removeCallbacks(dispatchSeek)
-                updateFrameVisibility()
+                publishFrame()
                 onAvailableChanged?.invoke(false)
                 log("小窗预览播放器出错: ${error.errorCode}")
             }
@@ -121,36 +127,46 @@ class ScrubPreviewPlayer(private val context: Context, private val log: (String)
         firstFrameRendered = false
         framePositionMs = null
         player?.setVideoSurface(value)
-        updateFrameVisibility()
+        publishFrame()
+        // First drag events can arrive before Compose attaches the TextureView output.
+        // Re-submit the latest target now that the decoder can render.
+        lastSeekMs = null
+        waitingForFrame = false
+        scheduleSeek()
     }
 
     fun seekTo(positionMs: Long) {
         val at = positionMs.coerceAtLeast(0)
         if (targetMs == at) return
         targetMs = at
-        updateFrameVisibility()
+        scheduleSeek()
+    }
+
+    private fun scheduleSeek() {
         handler.removeCallbacks(dispatchSeek)
-        val remaining = lastSeekAt + SEEK_INTERVAL_MS - SystemClock.uptimeMillis()
+        if (failed || targetMs == null || targetMs == lastSeekMs) return
+        // Give the decoder a chance to finish an intermediate frame while the finger keeps moving.
+        val interval = if (waitingForFrame) FRAME_WAIT_MS else SEEK_INTERVAL_MS
+        val remaining = lastSeekAt + interval - SystemClock.uptimeMillis()
         if (lastSeekMs == null || remaining <= 0) seekLatest() else handler.postDelayed(dispatchSeek, remaining)
     }
 
     private fun seekLatest() {
         val target = targetMs ?: return
         val current = player ?: return
-        if (failed || lastSeekMs == target) return
+        if (failed || surface == null || lastSeekMs == target) return
         lastSeekMs = target
         lastSeekAt = SystemClock.uptimeMillis()
+        waitingForFrame = true
         // 准备或换段缓冲期间也提交目标，避免 READY 后才开始加载目标位置。
         current.seekTo(target)
     }
 
-    private fun updateFrameVisibility() {
-        val target = targetMs
-        val visible = firstFrameRendered && !failed && target != null &&
-            framePositionMs?.let { abs(it - target) <= FRAME_TOLERANCE_MS } == true
-        if (frameRendered == visible) return
-        frameRendered = visible
-        onRendered?.invoke(visible)
+    private fun publishFrame() {
+        val position = framePositionMs.takeIf { firstFrameRendered && !failed && targetMs != null }
+        if (renderedPositionMs == position) return
+        renderedPositionMs = position
+        onRendered?.invoke(position)
     }
 
     fun detachSurface(output: Surface? = null) {
@@ -158,12 +174,13 @@ class ScrubPreviewPlayer(private val context: Context, private val log: (String)
         handler.removeCallbacks(dispatchSeek)
         targetMs = null
         lastSeekMs = null
+        waitingForFrame = false
         surfaceRevision++
         surface = null
         firstFrameRendered = false
         framePositionMs = null
         player?.clearVideoSurface()
-        updateFrameVisibility()
+        publishFrame()
     }
 
     fun release() {
@@ -177,8 +194,9 @@ class ScrubPreviewPlayer(private val context: Context, private val log: (String)
         onAvailableChanged?.invoke(false)
     }
 
-    private companion object {
-        const val SEEK_INTERVAL_MS = 90L
+    companion object {
+        private const val SEEK_INTERVAL_MS = 90L
+        private const val FRAME_WAIT_MS = 1_200L
         const val FRAME_TOLERANCE_MS = 350L
     }
 }

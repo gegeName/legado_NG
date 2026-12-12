@@ -1,5 +1,6 @@
 package io.legado.app.ui.video
 
+import android.annotation.SuppressLint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,7 +39,9 @@ import android.view.TextureView
 import io.legado.app.help.video.VideoPlaybackBridge
 import io.legado.app.help.video.VideoPlaybackState
 import io.legado.app.model.VideoPlay
+import kotlin.math.abs
 
+@SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
 internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScrubbing: (Boolean) -> Unit) {
     val preview by VideoPlaybackBridge.framePreviewState.collectAsState()
@@ -170,7 +173,16 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
             if (showSeekPreview) {
                 val bitmap = preview.bitmap.takeIf { framePreviewEnabled && preview.revision == state.mediaRevision }
                 val scrubAvailable by VideoPlaybackBridge.scrubPreviewAvailable.collectAsState()
-                val frameRendered by VideoPlaybackBridge.scrubFrameRendered.collectAsState()
+                val renderedPosition by VideoPlaybackBridge.scrubFramePosition.collectAsState()
+                val livePosition = renderedPosition.takeIf { framePreviewEnabled && scrubAvailable }
+                val atTarget = livePosition != null && abs(livePosition - position) <= VideoPlaybackBridge.SCRUB_FRAME_TOLERANCE_MS
+                val showBitmap = bitmap != null && (!atTarget && (!preview.nearby || livePosition == null))
+
+                val previewTime = when {
+                    showBitmap && preview.nearby -> "${videoTime(position)} · 附近画面"
+                    !showBitmap && livePosition != null && !atTarget -> "${videoTime(livePosition)} → ${videoTime(position)}"
+                    else -> videoTime(position)
+                }
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
                 val offset = ((maxWidth - trackInset * 2) * (progress - .5f))
@@ -213,9 +225,9 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        if (framePreviewEnabled && !frameRendered) {
+                        if (framePreviewEnabled && (showBitmap || livePosition == null)) {
                             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                                if (bitmap != null) {
+                                if (showBitmap && bitmap != null) {
                                     val image = remember(bitmap) { bitmap.asImageBitmap() }
                                     Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                                 } else {
@@ -224,7 +236,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                             }
                         }
                         Text(
-                            if (!frameRendered && bitmap != null && preview.nearby) "${videoTime(position)} · 附近画面" else videoTime(position),
+                            previewTime,
                             color = Color.White,
                             fontSize = 11.sp,
                             modifier = Modifier.background(Color.Black.copy(alpha = .7f), RoundedCornerShape(4.dp))

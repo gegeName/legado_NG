@@ -150,14 +150,15 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val framePreview = VideoFramePreview(scope, videoDiskCache) { okHttpClient }
     internal val framePreviewState = framePreview.state
     private val scrubPlayer = ScrubPreviewPlayer(appCtx) { AppLog.put(it) }
+    internal const val SCRUB_FRAME_TOLERANCE_MS = ScrubPreviewPlayer.FRAME_TOLERANCE_MS
     private var scrubRevision: Int? = null
     private val mutableScrubAvailable = MutableStateFlow(false)
     val scrubPreviewAvailable = mutableScrubAvailable.asStateFlow()
-    private val mutableScrubRendered = MutableStateFlow(false)
-    val scrubFrameRendered = mutableScrubRendered.asStateFlow()
+    private val mutableScrubFramePosition = MutableStateFlow<Long?>(null)
+    internal val scrubFramePosition = mutableScrubFramePosition.asStateFlow()
     init {
         scrubPlayer.onAvailableChanged = { available -> mutableScrubAvailable.value = available }
-        scrubPlayer.onRendered = { rendered -> mutableScrubRendered.value = rendered }
+        scrubPlayer.onRendered = { position -> mutableScrubFramePosition.value = position }
     }
     private var cacheFillJob: Job? = null
     private var cacheFillTransfer: VideoDiskCache.FillTransfer? = null
