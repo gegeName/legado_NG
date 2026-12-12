@@ -17,7 +17,10 @@ import io.legado.app.utils.NetworkUtils
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.help.config.AppConfig
 import io.legado.app.constant.AppLog
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import io.legado.features.api.source.VideoResource
 import io.legado.features.api.video.*
@@ -130,7 +133,7 @@ object NgVideoBridge {
 
     internal suspend fun prepareEpisode(target: VideoPlaybackTarget, chapter: BookChapter,
         source: io.legado.app.data.entities.BookSource, book: io.legado.app.data.entities.Book, directory: File,
-        detailToken: Long? = null) {
+        detailToken: Long? = null, pending: Deferred<NgResolvedEpisode?>? = null) {
         val guarded = target as? Guarded ?: return
         if (!features.current(guarded.revision)) throw CancellationException("视频解析会话已失效")
         val selection = features.selected()
@@ -157,13 +160,21 @@ object NgVideoBridge {
             }
             if (reused) return
         }
-        val resolved = NgVideoEpisodeResolver.resolve(source, book, chapter, selection, directory, save = true)
+        val shared = try {
+            pending?.await()
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        currentCoroutineContext().ensureActive()
+        val resolved = shared ?: NgVideoEpisodeResolver.resolve(source, book, chapter, selection, directory, save = true)
         withContext(Dispatchers.Main) {
             synchronized(this@NgVideoBridge) {
                 publish(guarded, resolved)
                 guarded.mapHeadData = resolved.request.headers
                 startResolved(guarded, resolved)
-                AppLog.put("视频播放：已解析媒体地址，交由应用播放器播放")
+                if (shared != null) AppLog.put("视频预加载：已复用下一集解析结果")
+                else AppLog.put("视频播放：已解析媒体地址，交由应用播放器播放")
             }
         }
     }

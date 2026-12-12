@@ -17,8 +17,10 @@ data class VideoPreloadPolicy(
     }
 
     fun eligible(playing: Boolean, waiting: Boolean, durationMs: Long, positionMs: Long,
-                 bufferedPositionMs: Long, live: Boolean): Boolean =
-        playing && !waiting && !live && durationMs > 0 && bufferedPositionMs - positionMs >= bufferAheadMs
+                 bufferedPositionMs: Long, live: Boolean, speed: Float = 1f): Boolean =
+        playing && !waiting && !live && durationMs > positionMs && positionMs >= 0 &&
+            (bufferedPositionMs >= durationMs ||
+                AdPreviewPolicy.bufferAheadMs(positionMs, bufferedPositionMs, speed) >= bufferAheadMs)
 }
 
 data class PreloadedVideo<R, P>(val resource: R, val player: P)
@@ -36,7 +38,8 @@ class NextVideoPreloader<K : Any, R : Any, P : Any>(
 ) {
     private var key: K? = null
     private var generation = 0L
-    private var task: Job? = null
+    private var task: Deferred<R?>? = null
+    private var foreground: CompletableDeferred<Unit>? = null
     private var expiry: Job? = null
     private var slot: PreloadedVideo<R, P>? = null
     private var validUntil = 0L
@@ -71,19 +74,22 @@ class NextVideoPreloader<K : Any, R : Any, P : Any>(
         }
         if (slot != null || task?.isCompleted == false || now() < retryAt) return
         val ticket = generation
-        task = scope.launch(start = CoroutineStart.LAZY) {
+        val promoted = CompletableDeferred<Unit>()
+        foreground = promoted
+        task = scope.async(start = CoroutineStart.LAZY) {
             var player: P? = null
             try {
-                delay(policy.debounceMs.milliseconds)
+                withTimeoutOrNull(policy.debounceMs.milliseconds) { promoted.await() }
                 val resource = withTimeout(policy.resolveTimeoutMs.milliseconds) { resolve() }
                 ensureActive()
-                if (ticket != generation) return@launch
                 val limit = minOf(now() + policy.lifetimeMs,
                     expiresAt(resource)?.minus(policy.expiryMarginMs) ?: Long.MAX_VALUE)
                 if (limit <= now()) error("预加载播放凭证即将过期")
+                if (promoted.isCompleted) return@async resource
+                if (ticket != generation) return@async null
                 player = prepare(resource)
                 ensureActive()
-                if (ticket != generation) return@launch
+                if (ticket != generation) return@async null
                 slot = PreloadedVideo(resource, player)
                 player = null
                 validUntil = limit
@@ -100,8 +106,19 @@ class NextVideoPreloader<K : Any, R : Any, P : Any>(
             } finally {
                 player?.let(release)
             }
+            null
         }
         task?.start()
+    }
+
+    /** Transfer the single in-flight resolution before foreground loading clears the background slot. */
+    fun takePending(candidate: K): Deferred<R?>? {
+        val pending = task?.takeIf { candidate == key && slot == null && it.isActive } ?: return null
+        val signal = checkNotNull(foreground)
+        task = null
+        clear()
+        signal.complete(Unit)
+        return pending
     }
 
     fun take(candidate: K): PreloadedVideo<R, P>? {
@@ -117,6 +134,7 @@ class NextVideoPreloader<K : Any, R : Any, P : Any>(
         cancelPending()
         discard()
         key = null
+        foreground = null
         retryAt = 0
     }
 

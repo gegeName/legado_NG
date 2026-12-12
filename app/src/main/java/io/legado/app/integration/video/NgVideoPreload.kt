@@ -172,6 +172,11 @@ internal object NgVideoPreload {
 
     suspend fun awaitPendingStop() = preloader.awaitPendingStop()
 
+    fun eligible(player: Media3VideoEngine, waiting: Boolean) = preloader.policy.eligible(
+        player.isPlaying, waiting, player.duration, player.currentPosition,
+        player.bufferedPosition, player.isLive, player.playbackSpeed,
+    )
+
     fun update() {
         val nextIndex = VideoPlay.chapterInVolumeIndex + 1
         val candidate = key(nextIndex)
@@ -196,7 +201,7 @@ internal object NgVideoPreload {
             }, prepare = { plan -> preparePlayer(plan) })
     }
 
-    fun tryStart(target: VideoPlaybackTarget): Boolean {
+    fun tryStart(target: VideoPlaybackTarget, onPending: (Deferred<NgResolvedEpisode?>) -> Unit): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             clear()
             return false
@@ -206,12 +211,17 @@ internal object NgVideoPreload {
             clear()
             return false
         }
+        preloader.takePending(candidate)?.let {
+            onPending(it)
+            AppLog.putDebug("视频预加载：接管下一集正在进行的解析")
+            return false
+        }
         val warmed = preloader.take(candidate) ?: return false
         return try {
             VideoPlay.chapter = VideoPlay.episodes?.getOrNull(VideoPlay.chapterInVolumeIndex)
             NgVideoBridge.adoptEpisode(warmed.resource)
             VideoPlaybackBridge.adoptPrepared(warmed.player, warmed.resource.request.url, warmed.resource.title)
-            AppLog.put("视频预加载：已接管下一集播放器")
+            AppLog.put("视频预加载：已接管下一集播放器，${if (warmed.player.ready) "已就绪" else "等待首帧缓冲"}")
             true
         } catch (error: Exception) {
             warmed.player.releaseMediaPlayer()

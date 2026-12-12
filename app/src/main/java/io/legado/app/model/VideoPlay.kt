@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.core.content.edit
 import io.legado.app.R
+import io.legado.app.integration.video.NgResolvedEpisode
 import io.legado.app.integration.video.NgVideoBridge
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.app.constant.AppLog
@@ -36,6 +37,7 @@ import io.legado.features.preload.videoEpisode
 import io.legado.features.preload.videoVolume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
@@ -107,6 +109,7 @@ object VideoPlay : CoroutineScope by MainScope(){
 
     private var isLoading = false
     private var detailOffer: Long? = null
+    private var nextResolution: Deferred<NgResolvedEpisode?>? = null
     private val loadScope = CoroutineScope(SupervisorJob() + IO)
     var videoUrl: String? = null //播放链接
     var singleUrl = false
@@ -146,7 +149,8 @@ object VideoPlay : CoroutineScope by MainScope(){
         danmakuStr = null
         danmakuFile = null
         stopLoading()
-        if (detailToken == null && NgVideoPreload.tryStart(target)) return
+        if (detailToken == null && NgVideoPreload.tryStart(target) { nextResolution = it }) return
+        val pending = nextResolution
         detailOffer = detailToken
         val player = NgVideoBridge.begin(target)
         player.seekOnStart = 0
@@ -251,7 +255,7 @@ object VideoPlay : CoroutineScope by MainScope(){
         chapterInVolumeIndex = selection.index
         if (target === VideoPlaybackBridge) target.onEpisodeResolving()
         Coroutine.async(loadScope, IO) {
-            NgVideoBridge.prepareEpisode(player, selection.chapter, source as BookSource, book, videoTempFile, detailToken)
+            NgVideoBridge.prepareEpisode(player, selection.chapter, source as BookSource, book, videoTempFile, detailToken, pending)
         }.onError {
             if (isActive && (it !is CancellationException || it is TimeoutCancellationException)) {
                 player.loadError("获取资源链接出错")
@@ -299,6 +303,8 @@ object VideoPlay : CoroutineScope by MainScope(){
     fun stopLoading(byUser: Boolean = false) {
         isLoading = false
         loadScope.coroutineContext.cancelChildren()
+        nextResolution?.cancel()
+        nextResolution = null
         detailOffer?.let { token ->
             if (byUser) NgVideoPreload.stopDetailOffer(token) else NgVideoPreload.discardDetailOffer(token)
         }

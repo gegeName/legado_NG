@@ -548,15 +548,18 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         ticker = scope.launch {
             while (isActive) {
                 adPerformance?.report()
-                val canStartBackground = updateBackgroundVideo()
+                val canPreload = canPreloadNext()
+                val canStartBackground = updateBackgroundVideo(canPreload)
                 validateAdPreviewIdentity()
                 if (!maybeSkipAd()) {
                     inspectAdFrame()
                     inspectPlaybackSamples()
-                    if (canStartBackground && !pendingCopySkip && !NgVideoPreload.hasBackgroundWork) {
-                        if (!adScanBusy && !updateCacheFill()) {
+                    if (!pendingCopySkip && !adScanBusy && !NgVideoPreload.hasBackgroundWork) {
+                        if (canPreload && cacheFillJob?.isCompleted != false) {
+                            NgVideoPreload.update()
+                        }
+                        if (canStartBackground && !NgVideoPreload.hasBackgroundWork && !updateCacheFill()) {
                             inspectUpcomingAds()
-                            if (!adScanBusy) NgVideoPreload.update()
                         }
                     }
                 }
@@ -605,7 +608,6 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         interruptBackgroundVideo(cancelLearning = adLearningScanning)
         clearPendingCopySkip()
         frameAdScanner.reset()
-        NgVideoPreload.clear()
         playWhenReady = false
         val pendingRetry = networkRetry?.isActive == true
         networkRetry?.cancel()
@@ -1346,17 +1348,25 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             AdPreviewPolicy.canStart(SystemClock.elapsedRealtime() - stableSince, headroom)
     }
 
-    private fun updateBackgroundVideo(): Boolean {
+    private fun canPreloadNext(): Boolean {
+        val current = state.value
+        return firstFrameRendered && current.prepared && !current.ended && current.error == null &&
+            !framePreview.state.value.visible && current.adMarkStart == null &&
+            NgVideoPreload.eligible(manager, current.preparing || current.resolvingEpisode || current.buffering)
+    }
+
+    private fun updateBackgroundVideo(canPreload: Boolean): Boolean {
         val headroom = bufferAheadMs()
         if (backgroundVideoBlocked(headroom)) {
-            interruptBackgroundVideo(coolDown = true, cancelLearning = adLearningScanning)
+            interruptBackgroundVideo(coolDown = true, cancelLearning = adLearningScanning, keepPreload = canPreload)
             return false
         }
         if (stablePlaybackSince == null) stablePlaybackSince = SystemClock.elapsedRealtime()
         return canStartBackgroundVideo(headroom)
     }
 
-    private fun interruptBackgroundVideo(coolDown: Boolean = false, cancelLearning: Boolean = true) {
+    private fun interruptBackgroundVideo(coolDown: Boolean = false, cancelLearning: Boolean = true,
+                                         keepPreload: Boolean = false) {
         stopCacheFill()
         stablePlaybackSince = null
         if (coolDown && previewJob?.isActive == true) {
@@ -1367,7 +1377,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         previewJob?.cancel()
         copyBoundaryJob?.cancel()
         if (cancelLearning) adLearningJob?.cancel()
-        NgVideoPreload.suspendBackground()
+        if (!keepPreload) NgVideoPreload.suspendBackground()
     }
 
     fun markAdBoundary(): String {

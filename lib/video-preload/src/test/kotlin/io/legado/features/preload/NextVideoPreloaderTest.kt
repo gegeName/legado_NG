@@ -258,4 +258,60 @@ class NextVideoPreloaderTest {
         assertEquals(10_000L, AdPreviewPolicy.bufferAheadMs(10_000, 15_000, 0.5f))
         assertEquals(0L, AdPreviewPolicy.bufferAheadMs(10_000, 0, 1f))
     }
+
+    @Test fun preloadingUsesWallTimeAndAllowsFullyBufferedShortTails() {
+        val policy = VideoPreloadPolicy()
+        assertTrue(policy.eligible(true, false, 60_000, 1_000, 7_000, false, 2f))
+        assertFalse(policy.eligible(true, false, 60_000, 1_000, 6_999, false, 2f))
+        assertTrue(policy.eligible(true, false, 60_000, 59_000, 60_000, false))
+        assertFalse(policy.eligible(true, true, 60_000, 59_000, 60_000, false))
+        assertFalse(policy.eligible(true, false, 60_000, 60_000, 60_000, false))
+    }
+
+    @Test fun switchingDuringResolutionTransfersOneRequestWithoutPreparingAnUnusedPlayer() = runBlocking {
+        val f = Fixture()
+        try {
+            val result = CompletableDeferred<Resource>()
+            var calls = 0
+            f.loader.update("next", true, { calls++; result.await() }, { error("unexpected standby") })
+            assertNull(f.loader.takePending("another"))
+            val pending = requireNotNull(f.loader.takePending("next"))
+            assertNull(f.loader.takePending("next"))
+            f.loader.clear()
+            assertFalse(f.loader.hasBackgroundWork)
+            result.complete(Resource("next"))
+            assertEquals(Resource("next"), pending.await())
+            assertNull(f.loader.take("next"))
+            assertEquals(1, calls)
+        } finally { f.close() }
+    }
+
+    @Test fun foregroundSkipsDebounceAndRejectsExpiredResolution() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val loader = NextVideoPreloader<String, Resource, Player>(scope,
+            policy = VideoPreloadPolicy(debounceMs = 30_000), now = { 10_000L },
+            expiresAt = { it.expiry }, release = { it.releases++ })
+        try {
+            loader.update("next", true, { Resource("next") }, { error("unexpected standby") })
+            assertEquals(Resource("next"), withTimeout(1_000) { loader.takePending("next")!!.await() })
+            loader.update("expired", true, { Resource("expired", 14_000) }, { error("unexpected standby") })
+            assertNull(withTimeout(1_000) { loader.takePending("expired")!!.await() })
+        } finally { loader.clear(); scope.cancel() }
+    }
+
+    @Test fun cancellingTransferredResolutionCannotPublishOverNewEpisode() = runBlocking {
+        val f = Fixture()
+        try {
+            val cancelled = CompletableDeferred<Unit>()
+            f.loader.update("old", true, {
+                try { awaitCancellation() } finally { cancelled.complete(Unit) }
+            }, { error("unexpected standby") })
+            val pending = requireNotNull(f.loader.takePending("old"))
+            val player = Player()
+            f.loader.update("new", true, { Resource("new") }, { player })
+            pending.cancelAndJoin()
+            assertTrue(cancelled.isCompleted)
+            assertSame(player, f.loader.take("new")?.player)
+        } finally { f.close() }
+    }
 }
