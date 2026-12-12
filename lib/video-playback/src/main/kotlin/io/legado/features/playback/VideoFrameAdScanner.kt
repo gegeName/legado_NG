@@ -19,6 +19,7 @@ class VideoFrameAdScanner {
     private var params = AdDetectionParams.STANDARD
     private var detector = AdFrameTextDetector(params)
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
+    private var previousOcrFailed = false
     private var inFlight = false
     private var nextSampleAt = 0L
     private var generation = 0L
@@ -31,6 +32,7 @@ class VideoFrameAdScanner {
         onCopyAd: ((AdSegment, Set<String>) -> Unit)? = null,
         onCopyAdEnd: ((Long) -> Unit)? = null,
         onCopyAdCancel: (() -> Unit)? = null,
+        isKnownOpening: ((Long, Set<String>) -> Boolean)? = null,
     ) {
         sampling = true
         val now = SystemClock.elapsedRealtime()
@@ -59,21 +61,33 @@ class VideoFrameAdScanner {
                 bitmap.recycle()
                 if (sampleGeneration != generation) return@addOnCompleteListener
                 if (!task.isSuccessful) {
-                    detector = AdFrameTextDetector(params)
-                    nextSampleAt = SystemClock.elapsedRealtime() + params.failureSilenceMs
+                    onRecognitionFailure(positionMs)
                     return@addOnCompleteListener
                 }
+                previousOcrFailed = false
                 val blocks = task.result.adTextBlocks(frameW, frameH)
-                val segment = detector.inspect(positionMs, durationMs, now, blocks, onCopyAd, onCopyAdEnd, onCopyAdCancel)
+                val segment = detector.inspect(
+                    positionMs, durationMs, now, blocks, onCopyAd, onCopyAdEnd, onCopyAdCancel, isKnownOpening,
+                )
                 scheduleNext(now, positionMs)
                 segment?.let(onAd)
             }
         } catch (_: RuntimeException) {
             bitmap.recycle()
             inFlight = false
-            detector = AdFrameTextDetector(params)
-            nextSampleAt = now + params.failureSilenceMs
+            onRecognitionFailure(positionMs)
         }
+    }
+
+    private fun onRecognitionFailure(positionMs: Long) {
+        val retrySoon = positionMs < OPENING_RETRY_WINDOW_MS && !previousOcrFailed
+        previousOcrFailed = true
+        if (retrySoon) {
+            nextSampleAt = SystemClock.elapsedRealtime() + params.openingSampleMs
+            return
+        }
+        detector = AdFrameTextDetector(params)
+        nextSampleAt = SystemClock.elapsedRealtime() + params.failureSilenceMs
     }
 
     private fun scheduleNext(sampledAt: Long, positionMs: Long) {
@@ -93,9 +107,14 @@ class VideoFrameAdScanner {
 
     fun reset() {
         sampling = false
+        previousOcrFailed = false
         generation++
         nextSampleAt = SystemClock.elapsedRealtime() + 200L
         detector = AdFrameTextDetector(params)
+    }
+
+    private companion object {
+        const val OPENING_RETRY_WINDOW_MS = 30_000L
     }
 }
 

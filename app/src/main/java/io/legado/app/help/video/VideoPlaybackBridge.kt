@@ -1177,6 +1177,10 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 maybeSkipAd()
             },
             onCopyAdCancel = { resetCopyAd() },
+            isKnownOpening = { at, keys ->
+                val shared = sharedAdCache.findMatch(keys, System.currentTimeMillis())
+                shared?.reusableOpening == true && shared.durationMs - at > 1_500L
+            },
         )
     }
 
@@ -1761,7 +1765,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 mutableState.update { it.copy(buffering = true) }
                 if (adLearningScanning && adLearningJob?.isActive == true) AppLog.put("视频缓冲，已停止广告声音学习", toast = true)
                 interruptBackgroundVideo(coolDown = true, cancelLearning = adLearningScanning)
-                frameAdScanner.reset()
+                // 缓冲不会更换画面来源。保留 OCR 确认进度，冻结帧仍受播放位置间隔限制。
             }
             702 -> {
                 adPerformance?.buffering(false)

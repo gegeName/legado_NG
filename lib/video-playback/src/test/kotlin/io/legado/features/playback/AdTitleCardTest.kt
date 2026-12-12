@@ -48,6 +48,43 @@ class AdTitleCardTest {
         }
     }
 
+    @Test fun knownOpeningConfirmsThroughOneMissedSample() {
+        val cache = AdSharedAdCache().apply { remember(keys, AdSegment(0, 26_400), 1, verified = true) }
+        val detector = AdFrameTextDetector(AdDetectionParams.STANDARD)
+        val frame = listOf(title, domain, small)
+        val targets = mutableListOf<Long>()
+        for ((t, lines) in listOf(500L to frame, 1_000L to listOf(banner), 1_500L to frame)) {
+            detector.inspect(t, 120_000, t, listOf(lines), onCopyAd = { ad, signature ->
+                val shared = checkNotNull(cache.findMatch(signature, 2))
+                targets += checkNotNull(CopyAdLocator(ad.startMs, t, shared.durationMs, shared)
+                    .reusableOpeningAt(t, 120_000, t)).endMs
+            }, isKnownOpening = { _, signature -> cache.findMatch(signature, 2)?.reusableOpening == true })
+            assertEquals(if (t == 1_500L) listOf(26_400L) else emptyList(), targets)
+        }
+    }
+
+    @Test fun confirmationCannotBridgeMultipleMissesOrMismatchedOpenings() {
+        val frame = listOf(title, domain)
+        val other = listOf(title, domain.copy(text = "other.com"))
+        val cases = listOf(
+            listOf(500L to frame, 1_000L to listOf(banner), 1_500L to listOf(banner), 2_000L to frame),
+            listOf(500L to frame, 1_000L to listOf(banner), 1_500L to other),
+            listOf(500L to frame, 1_000L to listOf(banner), 5_000L to frame),
+        )
+        val cache = AdSharedAdCache().apply {
+            remember(keys, AdSegment(0, 26_400), 1, verified = true)
+            remember(keys - "d:233864.com" + "d:other.com", AdSegment(0, 18_000), 1, verified = true)
+        }
+        for (frames in cases) {
+            val detector = AdFrameTextDetector(AdDetectionParams.STANDARD)
+            for ((t, lines) in frames) {
+                detector.inspect(t, 120_000, t, listOf(lines), onCopyAd = { _, _ ->
+                    throw AssertionError("Unexpected confirmation at $t")
+                }, isKnownOpening = { _, signature -> cache.findMatch(signature, 2)?.reusableOpening == true })
+            }
+        }
+    }
+
     @Test fun matchingWordsInAnOverlayCannotTriggerTheOpening() {
         val copy = AdCopyDetector()
         val frames = listOf(

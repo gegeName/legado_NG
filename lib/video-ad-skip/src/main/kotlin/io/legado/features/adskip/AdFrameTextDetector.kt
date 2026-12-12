@@ -24,6 +24,8 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
 
     // 片头文案广告：确认后区间随时间延长，让用户随时能点到跳过按钮。
     private var copyHits = 0
+    private var missedOpeningSample = false
+    private var lastCopyFrameKeys = emptySet<String>()
     private var copyFirstAt = 0L
     private var copyLastAt = 0L
     private var copyStart = 0L
@@ -44,6 +46,7 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
         onCopyAd: ((AdSegment, Set<String>) -> Unit)? = null,
         onCopyAdEnd: ((Long) -> Unit)? = null,
         onCopyAdCancel: (() -> Unit)? = null,
+        isKnownOpening: ((Long, Set<String>) -> Boolean)? = null,
     ): AdSegment? {
         val body = mutableListOf<AdCopyDetector.PositionedLine>()
         val labels = List(5) { mutableListOf<String>() }
@@ -60,7 +63,9 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
                 lastRegion = region
             }
         }
-        if (onCopyAd != null) inspectCopy(positionMs, sampledAt, body, onCopyAd, onCopyAdEnd, onCopyAdCancel)
+        if (onCopyAd != null) {
+            inspectCopy(positionMs, sampledAt, body, onCopyAd, onCopyAdEnd, onCopyAdCancel, isKnownOpening)
+        }
         val main = countdown.inspect(positionMs, durationMs, labels.last())
         val corner = corners.mapIndexedNotNull { index, detector ->
             detector.inspect(positionMs, durationMs, labels[index])
@@ -76,11 +81,20 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
     private fun inspectCopy(
         positionMs: Long, sampledAt: Long, copyLines: List<AdCopyDetector.PositionedLine>,
         onCopyAd: (AdSegment, Set<String>) -> Unit, onCopyAdEnd: ((Long) -> Unit)?,
-        onCopyAdCancel: (() -> Unit)? = null,
+        onCopyAdCancel: (() -> Unit)?, isKnownOpening: ((Long, Set<String>) -> Boolean)?,
     ) {
         val match = copyDetector.inspectFrame(copyLines, params.copyMinScore, params.copyRequireStrong)
         if (match == null) {
-            if (!copyActive) copyHits = 0
+            if (!copyActive && copyHits > 0) {
+                // 已确认过的片头允许漏读一帧。两侧仍须各自具备相同广告的强证据。
+                if (!missedOpeningSample && positionMs > copyLastAt &&
+                    isKnownOpening?.invoke(positionMs, lastCopyFrameKeys) == true) {
+                    missedOpeningSample = true
+                } else {
+                    copyHits = 0
+                    missedOpeningSample = false
+                }
+            }
             if (copyActive && positionMs - copyLastAt >= COPY_END_GRACE_MS) {
                 copyActive = false
                 copyHits = 0
@@ -98,6 +112,9 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
             return
         }
         if (!copyActive) {
+            if (missedOpeningSample && isKnownOpening?.invoke(positionMs, lastCopyFrameKeys intersect match.keys) != true) {
+                copyHits = 0
+            }
             if (copyHits == 0 || sampledAt - lastHitAt > params.candidateSampleMs + 1_500L || positionMs < copyLastAt) {
                 copyHits = 1
                 copyFirstAt = positionMs
@@ -105,7 +122,9 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
             } else if (positionMs - copyLastAt >= params.copyConfirmGapMs) {
                 copyHits++
             } else return
+            missedOpeningSample = false
             lastHitAt = sampledAt
+            lastCopyFrameKeys = match.keys
             copyKeys += match.keys
             copyLastAt = positionMs
             if (copyHits < params.copyConfirmFrames) return
