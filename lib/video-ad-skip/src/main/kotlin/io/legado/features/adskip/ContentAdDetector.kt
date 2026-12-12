@@ -8,6 +8,7 @@ object ContentAdDetector {
     const val MAX_AD_MS = 45_000L
     private const val MIN_AD_MS = 5_000L
     private const val EDGE_MS = 500L
+    private const val HINT_WINDOW_MS = 8_000L
     private const val NO_SOUND = 0
     private const val MISSING_AUDIO = -1
     private val allBands = 0..6
@@ -87,13 +88,43 @@ object ContentAdDetector {
      *
      * 文案识别只能说明「这里是广告」，跳过必须落到广告结束处，否则只跳过文案那几秒，
      * 用户点跳过时仍停在广告后半段。片头广告没有起始黑场，不能复用 [suggest] 的双向边界，
-     * 这里只找起点之后的第一个「广告 → 正片」转场：广告片尾黑场（主判据），
+     * 这里只找起点之后的「广告 → 正片」转场：广告片尾黑场（主判据），
      * 或静音结束后伴随明显场景切换（辅佐）。边界必须离起点 5~45 秒，避免抓到正片里的黑场。
+     *
+     * [hintMs] 是文案从画面消失的时间（下界，不是终点）：博彩广告常在文案消失后还放几秒
+     * 二维码/落版，若只取起点后第一个转场，会把广告内部切镜当成结束。传入 hint 后优先取
+     * **晚于 hint 且不超过 8 秒** 的转场；没有 hint 时保持原来的「第一个转场」行为。
      */
-    fun findAdEnd(startMs: Long, pictures: List<Picture>, audio: Map<Long, Int>): Long? {
+    fun findAdEnd(
+        startMs: Long,
+        pictures: List<Picture>,
+        audio: Map<Long, Int>,
+        hintMs: Long? = null,
+    ): Long? {
+        val candidates = findAdEndCandidates(startMs, pictures, audio)
+        if (candidates.isEmpty()) return null
+        if (hintMs != null) {
+            candidates.firstOrNull { it > hintMs && it - hintMs <= HINT_WINDOW_MS }?.let { return it }
+        }
+        return candidates.first()
+    }
+
+    /**
+     * 视觉转场与文案消失时间都是广告结束的下界。两者接近时取更晚者，差得太多说明其中
+     * 一个抓错了（例如内部切镜），此时以视觉转场为准。
+     */
+    fun reconcileEnd(strongEnd: Long?, hintEnd: Long?, maxGapMs: Long = 10_000L): Long? = when {
+        strongEnd == null -> hintEnd
+        hintEnd == null -> strongEnd
+        abs(strongEnd - hintEnd) <= maxGapMs -> maxOf(strongEnd, hintEnd)
+        else -> strongEnd
+    }
+
+    private fun findAdEndCandidates(startMs: Long, pictures: List<Picture>, audio: Map<Long, Int>): List<Long> {
         val timeline = pictures.asSequence().filter { it.positionMs >= startMs }
             .sortedBy { it.positionMs }.toList()
-        if (timeline.size < 3) return null
+        if (timeline.size < 3) return emptyList()
+        val found = mutableListOf<Long>()
 
         for (i in 1 until timeline.size) {
             val prev = timeline[i - 1]
@@ -106,7 +137,7 @@ object ContentAdDetector {
             }
             val endsHere = blackFrom == timeline.last().positionMs
             val length = blackFrom - startMs
-            if ((resumes || endsHere) && length in MIN_AD_MS..MAX_AD_MS) return blackFrom
+            if ((resumes || endsHere) && length in MIN_AD_MS..MAX_AD_MS) found += blackFrom
         }
 
         for (i in 1 until timeline.size) {
@@ -117,7 +148,7 @@ object ContentAdDetector {
             if ((prev.signature xor next.signature).countOneBits() < 20) continue
             if (!silentThenSound(next.positionMs, audio)) continue
             val end = next.positionMs
-            if (end - startMs in MIN_AD_MS..MAX_AD_MS) return end
+            if (end - startMs in MIN_AD_MS..MAX_AD_MS) found += end
         }
 
         for (i in 2 until timeline.size - 1) {
@@ -134,9 +165,9 @@ object ContentAdDetector {
                 after[1].positionMs - after[0].positionMs !in 1..650) continue
             if (after.any { (it.signature xor adSignature).countOneBits() < 20 }) continue
             val end = next.positionMs
-            if (end - startMs in MIN_AD_MS..MAX_AD_MS) return end + EDGE_MS
+            if (end - startMs in MIN_AD_MS..MAX_AD_MS) found += end + EDGE_MS
         }
-        return null
+        return found.distinct().sorted()
     }
 
     private fun silentThenSound(positionMs: Long, audio: Map<Long, Int>): Boolean {

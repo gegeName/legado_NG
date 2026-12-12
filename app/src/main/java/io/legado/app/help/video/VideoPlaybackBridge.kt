@@ -1165,22 +1165,23 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     val audio = manager.adAudioSnapshot()?.second.orEmpty()
                     val pictures = playbackPictures
                     val visualEnd = withContext(Dispatchers.Default) {
-                        ContentAdDetector.findAdEnd(start, pictures, audio)
+                        ContentAdDetector.findAdEnd(start, pictures, audio, hintMs = end)
                     }
                     if (manager.adSession !== session) return@launch
-                    val finalEnd = when {
+                    val hintEnd = when {
                         visualEnd != null -> maxOf(visualEnd, end)
                         end - start >= 3_000L -> end
                         else -> return@launch
                     }
-                    if (copyEndStart == start && (copyAdEnd ?: copyObservedEnd) != null) return@launch
-                    copyObservedEnd = finalEnd
+                    val merged = checkNotNull(ContentAdDetector.reconcileEnd(copyAdEnd, hintEnd))
+                    copyObservedEnd = hintEnd
+                    if (copyEndStart != start) copyAdEnd = null
                     copyEndStart = start
-                    copyAdEnd = copyAdEnd ?: finalEnd
-                    copySuspicions = listOf(AdSegment(start, finalEnd))
+                    if (copyAdEnd != null) copyAdEnd = merged
+                    copySuspicions = listOf(AdSegment(start, merged))
                     adPerformance?.detected("copy-observed-end", 1)
                     rebuildAdTimeline()
-                    finishCopySkip(start, finalEnd)
+                    finishCopySkip(start, merged)
                     maybeSkipAd()
                 }
             },
@@ -1195,9 +1196,16 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         )
     }
 
-    /** 当前广告段已落定的精确终点（预扫或文案消失），未落定返回 null。 */
+    /**
+     * 文案消失时间只是下界：博彩广告常在文案消失后还有几秒落版。两种证据都拿到时取
+     * 接近的较晚者；只拿到一种时先作为候选，不把先到的 24s 永久当成终点。
+     */
     private fun preciseCopyEnd(startMs: Long): Long? =
-        if (copyEndStart == startMs) (copyAdEnd ?: copyObservedEnd) else null
+        if (copyEndStart == startMs) ContentAdDetector.reconcileEnd(copyAdEnd, copyObservedEnd) else null
+
+    /** 只有视觉转场/预扫/缓存给出的终点算强证据；纯文案消失需要继续等视觉确认。 */
+    private fun strongCopyEnd(startMs: Long): Long? =
+        if (copyEndStart == startMs) copyAdEnd else null
 
     private fun clearCopyEnd() {
         copyBoundaryJob?.cancel()
@@ -1212,15 +1220,17 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
      * 没有时在后台用第二播放器快进扫描画面，找黑场转场或静态广告图→正片的切换。
      */
     private fun refineCopyAdEnd(startMs: Long) {
-        if (copyBoundaryJob?.isActive == true || preciseCopyEnd(startMs) != null) return
+        if (copyBoundaryJob?.isActive == true) return
+        if (copyEndStart == startMs && copyAdEnd != null) return
         val media = manager.adPreviewMedia() ?: return
         val session = manager.adSession
         val cacheOnly = media.hasSegmentCache
         val end = minOf(startMs + ContentAdDetector.MAX_AD_MS, manager.duration)
         if (end - startMs < 6_000L) return
         copyBoundaryJob = scope.launch {
+            val hint = if (copyEndStart == startMs) copyObservedEnd else null
             val result = adPreview.scanForward(media, AdSegment(startMs, end), picture = true, cacheOnly = cacheOnly)
-            if (!isActive || manager.adSession !== session || copyEndStart != null) {
+            if (!isActive || manager.adSession !== session || (copyEndStart != null && copyAdEnd != null)) {
                 settleCopyEndFailure(startMs)
                 return@launch
             }
@@ -1229,23 +1239,26 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 settleCopyEndFailure(startMs)
                 return@launch
             }
-            val adEnd = withContext(Dispatchers.Default) {
-                ContentAdDetector.findAdEnd(startMs, result.pictures, result.audio)
+            val visualEnd = withContext(Dispatchers.Default) {
+                ContentAdDetector.findAdEnd(startMs, result.pictures, result.audio, hintMs = hint)
             }
-            if (!isActive || manager.adSession !== session || copyEndStart != null) {
+            if (!isActive || manager.adSession !== session || (copyEndStart != null && copyAdEnd != null)) {
                 settleCopyEndFailure(startMs)
                 return@launch
             }
-            if (adEnd == null) {
+            if (visualEnd == null) {
                 settleCopyEndFailure(startMs)
                 return@launch
             }
-            copyAdEnd = adEnd
+            val merged = checkNotNull(ContentAdDetector.reconcileEnd(
+                visualEnd, if (copyEndStart == startMs) copyObservedEnd else null,
+            ))
+            copyAdEnd = merged
             copyEndStart = startMs
-            copySuspicions = listOf(AdSegment(startMs, adEnd))
+            copySuspicions = listOf(AdSegment(startMs, merged))
             adPerformance?.detected("copy-end", 1)
             rebuildAdTimeline()
-            finishCopySkip(startMs, adEnd)
+            finishCopySkip(startMs, merged)
             maybeSkipAd()
         }
     }
@@ -1274,25 +1287,27 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     clearPendingCopySkip()
                     return@launch
                 }
-                preciseCopyEnd(startMs)?.let { end ->
+                strongCopyEnd(startMs)?.let { end ->
                     if (end > manager.currentPosition) {
                         finishCopySkip(startMs, end)
                         return@launch
                     }
                 }
-                if (copyBoundaryJob?.isActive != true && preciseCopyEnd(startMs) == null) {
+                if (copyBoundaryJob?.isActive != true && strongCopyEnd(startMs) == null) {
                     val audio = manager.adAudioSnapshot()?.second.orEmpty()
                     val pictures = playbackPictures
+                    val hint = if (copyEndStart == startMs) copyObservedEnd else null
                     val visualEnd = withContext(Dispatchers.Default) {
-                        ContentAdDetector.findAdEnd(startMs, pictures, audio)
+                        ContentAdDetector.findAdEnd(startMs, pictures, audio, hintMs = hint)
                     }
                     if (visualEnd != null && visualEnd - startMs in 5_000..ContentAdDetector.MAX_AD_MS) {
-                        copyAdEnd = visualEnd
+                        val merged = checkNotNull(ContentAdDetector.reconcileEnd(visualEnd, hint))
+                        copyAdEnd = merged
                         copyEndStart = startMs
-                        copySuspicions = listOf(AdSegment(startMs, visualEnd))
+                        copySuspicions = listOf(AdSegment(startMs, merged))
                         adPerformance?.detected("copy-watch-end", 1)
                         rebuildAdTimeline()
-                        finishCopySkip(startMs, visualEnd)
+                        finishCopySkip(startMs, merged)
                         return@launch
                     }
                     refineCopyAdEnd(startMs)
@@ -1478,11 +1493,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val copyStart = copySuspicions.firstOrNull { position in it.startMs until it.endMs }?.startMs
             ?: copySuspicions.firstOrNull { it.startMs == segment.startMs }?.startMs
         if (copyStart != null) {
-            val precise = preciseCopyEnd(copyStart)
-            if (precise != null && precise > position + 1_000L) {
-                skippedSuspicions += AdSegment(copyStart, precise)
-                learnConfirmedAd(AdSegment(copyStart, precise))
-                skipAd(AdSegment(copyStart, precise), position, remember = true, force = true)
+            val strong = strongCopyEnd(copyStart)
+            if (strong != null && strong > position + 1_000L) {
+                skippedSuspicions += AdSegment(copyStart, strong)
+                learnConfirmedAd(AdSegment(copyStart, strong))
+                skipAd(AdSegment(copyStart, strong), position, remember = true, force = true)
                 return
             }
             pendingCopySkip = true

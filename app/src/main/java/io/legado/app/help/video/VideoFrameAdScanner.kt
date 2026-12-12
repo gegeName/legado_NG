@@ -116,12 +116,11 @@ internal class VideoFrameAdScanner {
         onCopyAdCancel: (() -> Unit)? = null,
     ) {
         val match = copyDetector.inspect(copyLines, params.copyMinScore, params.copyRequireStrong)
-        val hasCopyText = copyLines.isNotEmpty()
         if (match == null) {
-            if (copyActive && (!hasCopyText || positionMs - copyLastAt > COPY_END_GRACE_MS)) {
+            if (copyActive && (copyLines.isEmpty() || positionMs - copyLastAt > COPY_END_GRACE_MS)) {
                 copyActive = false
                 copyHits = 0
-                if (hasCopyText) onCopyAdEnd?.invoke(copyLastAt + COPY_END_BUFFER_MS) else onCopyAdCancel?.invoke()
+                onCopyAdEnd?.invoke(copyLastAt + COPY_END_BUFFER_MS)
             }
             return
         }
