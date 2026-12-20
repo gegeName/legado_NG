@@ -3,10 +3,38 @@ package io.legado.features.api.source
 import java.io.InputStream
 
 data class SourceDescriptor(val key: SourceKey, val name: String, val language: String = "", val enabled: Boolean = true, val supportsLatest: Boolean = false)
-data class CatalogItem(val id: String, val title: String, val author: String? = null, val cover: String? = null, val description: String? = null, val genre: String? = null, val metadata: String? = null)
+data class SourceExternalLink(val label: String, val url: String, val language: String? = null)
+data class SourceExtraInfo(val label: String, val value: String)
+data class SourceRating(val score: Int, val votes: Int? = null)
+data class SourceStats(val views: Long? = null, val likes: Long? = null, val followers: Long? = null)
+data class CatalogItem(
+    val id: String,
+    val title: String,
+    val author: String? = null,
+    val cover: String? = null,
+    val description: String? = null,
+    val genre: String? = null,
+    val metadata: String? = null,
+    val altTitles: List<String> = emptyList(),
+    val banner: String? = null,
+    val language: String? = null,
+    val originalLanguage: String? = null,
+    val contentRating: String? = null,
+    val rating: SourceRating? = null,
+    val genres: List<String> = emptyList(),
+    val externalLinks: List<SourceExternalLink> = emptyList(),
+    val extraInfo: List<SourceExtraInfo> = emptyList(),
+    val trackers: Map<String, String> = emptyMap(),
+    val stats: SourceStats = SourceStats(),
+    val readingMode: String? = null,
+)
 data class CatalogPage(val items: List<CatalogItem>, val hasNext: Boolean)
 data class ChapterDescriptor(val id: String, val title: String, val index: Int, val number: Float = -1f, val uploadedAt: Long = 0L, val metadata: String? = null,
-    val volume: Boolean = false, val parentItem: CatalogItem? = null, val originalId: String? = null)
+    val volume: Boolean = false, val parentItem: CatalogItem? = null, val originalId: String? = null,
+    val numberText: String? = null, val volumeName: String? = null, val scanlators: List<String> = emptyList(),
+    val language: String? = null, val contentAccess: String = "open", val unlockAt: Long? = null,
+    val note: String? = null, val views: Long? = null, val likes: Long? = null, val hasMusic: Boolean = false,
+    val thumbnail: String? = null)
 enum class CatalogSection { POPULAR, LATEST, FILTER }
 
 data class FilterValue(val text: String = "", val selected: Int = 0, val checked: Boolean = false, val ascending: Boolean = true)
@@ -22,6 +50,7 @@ interface FilterSession : AutoCloseable {
 }
 
 data class ImageReference(val source: SourceKey, val index: Int, val pageUrl: String, val imageUrl: String? = null)
+data class ResolvedSourceResource(val manga: CatalogItem, val chapter: ChapterDescriptor? = null)
 interface ImageStream : AutoCloseable {
     val stream: InputStream
     val length: Long
@@ -49,6 +78,7 @@ interface SourceProvider {
     suspend fun discover(source: SourceKey, section: CatalogSection, page: Int, filters: FilterSession): CatalogPage
     suspend fun details(source: SourceKey, item: CatalogItem): CatalogItem
     suspend fun chapters(source: SourceKey, item: CatalogItem): List<ChapterDescriptor>
+    suspend fun resolve(source: SourceKey, url: String): ResolvedSourceResource? = null
     suspend fun videoThumbnails(source: SourceKey, url: String, lineId: String, duration: Long): List<VideoThumbnail>? = null
     suspend fun content(source: SourceKey, item: CatalogItem, chapter: ChapterDescriptor): ContentResult
 }

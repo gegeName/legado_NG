@@ -42,19 +42,35 @@ internal object RepoHelper {
     }
 
     suspend fun fetchRepoMeta(indexUrl: String): Pair<String, String> {
+        val body = decompressIfGzipped(httpGetBytes(indexUrl))
+        val first = body.firstOrNull { !it.toInt().toChar().isWhitespace() }
+        if (first == '{'.code.toByte()) {
+            val store = decodeJsonStore(body, indexUrl)
+            if (store.name.isNotBlank() && store.signingKey.isNotBlank()) {
+                return store.name to store.signingKey
+            }
+        } else if (first != '['.code.toByte()) {
+            val store = decodeProtoStore(body, indexUrl)
+            if (store.name.isNotBlank() && store.signingKey.isNotBlank()) {
+                return store.name to store.signingKey
+            }
+        }
+
         val repoJsonUrl = indexUrl.substringBeforeLast('/') + "/" + REPO_FILE_SUFFIX
-        val body = httpGetBytes(repoJsonUrl)
-        val info = runCatching { GSON.decodeFromString(NetworkRepoInfo.serializer(), body.decodeToString()) }
+        val legacyBody = httpGetBytes(repoJsonUrl)
+        val info = runCatching { GSON.decodeFromString(NetworkRepoInfo.serializer(), legacyBody.decodeToString()) }
             .getOrElse { throw ExtensionException("仓库元信息解析失败: $repoJsonUrl") }
+        info.indexV2?.let { next -> return fetchRepoMeta(normalizeIndexUrl(next)) }
         val meta = info.meta ?: throw ExtensionException("仓库元信息缺失: $repoJsonUrl")
         return meta.name to meta.signingKeyFingerprint
     }
 
     suspend fun fetchIndex(repo: MangaExtensionRepo): List<MangaExtension.Available> {
         val bytes = decompressIfGzipped(httpGetBytes(repo.indexUrl))
-        val items = when (bytes.firstOrNull()) {
+        val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }
+        val items = when (first) {
             '['.code.toByte() -> parseLegacyIndex(repo, bytes)
-            '{'.code.toByte() -> throw ExtensionException("不支持的新版 JSON 索引: ${repo.name}")
+            '{'.code.toByte() -> parseJsonIndex(repo, bytes)
             else -> parseProtoIndex(repo, bytes)
         }
         if (items.isEmpty()) {
@@ -73,15 +89,54 @@ internal object RepoHelper {
         return items.map { it.toAvailable(repo) }
     }
 
-    private fun parseProtoIndex(
+    private suspend fun parseProtoIndex(
         repo: MangaExtensionRepo,
         bytes: ByteArray,
     ): List<MangaExtension.Available> {
-        val store = runCatching {
-            ProtoBuf.decodeFromByteArray<NetworkExtensionStore>(bytes)
-        }.getOrElse { throw ExtensionException("扩展索引解析失败 (protobuf): ${repo.name}") }
-        return store.extensionList?.toAvailable(repo).orEmpty()
+        val store = decodeProtoStore(bytes, repo.name)
+        return parseStoreIndex(repo, store)
     }
+
+    private suspend fun parseJsonIndex(
+        repo: MangaExtensionRepo,
+        bytes: ByteArray,
+    ): List<MangaExtension.Available> {
+        val store = decodeJsonStore(bytes, repo.name)
+        return parseStoreIndex(repo, store)
+    }
+
+    private suspend fun parseStoreIndex(
+        repo: MangaExtensionRepo,
+        store: NetworkExtensionStore,
+    ): List<MangaExtension.Available> {
+        store.extensionList?.let { return it.toAvailable(repo) }
+        val listUrl = store.extensionListUrl?.takeIf(String::isNotBlank)
+            ?: throw ExtensionException("扩展仓库缺少 extensionList/extensionListUrl: ${repo.name}")
+        val bytes = decompressIfGzipped(httpGetBytes(listUrl))
+        val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }
+        return when (first) {
+            '{'.code.toByte() -> {
+                val list = runCatching {
+                    GSON.decodeFromString(NetworkExtensionStore.ExtensionList.serializer(), bytes.decodeToString())
+                }.getOrElse {
+                    val nested = decodeJsonStore(bytes, listUrl)
+                    nested.extensionList
+                }
+                list?.toAvailable(repo).orEmpty()
+            }
+            else -> runCatching {
+                ProtoBuf.decodeFromByteArray<NetworkExtensionStore.ExtensionList>(bytes).toAvailable(repo)
+            }.getOrElse { throw ExtensionException("扩展列表解析失败: ${repo.name}") }
+        }
+    }
+
+    private fun decodeJsonStore(bytes: ByteArray, source: String): NetworkExtensionStore = runCatching {
+        GSON.decodeFromString(NetworkExtensionStore.serializer(), bytes.decodeToString())
+    }.getOrElse { throw ExtensionException("新版 JSON 仓库解析失败: $source") }
+
+    private fun decodeProtoStore(bytes: ByteArray, source: String): NetworkExtensionStore = runCatching {
+        ProtoBuf.decodeFromByteArray<NetworkExtensionStore>(bytes)
+    }.getOrElse { throw ExtensionException("扩展索引解析失败 (protobuf): $source") }
 
     private fun decompressIfGzipped(bytes: ByteArray): ByteArray {
         if (bytes.size < 2 || bytes[0] != 0x1f.toByte() || bytes[1] != 0x8b.toByte()) return bytes

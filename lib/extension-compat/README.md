@@ -5,7 +5,8 @@
 引用改走 ExtensionPlatform；模块不引用 NG 类或源目录。
 
 这里只定义兼容 ABI 和网络/偏好外观，不安装扩展，不拥有仓库与业务源目录。
-JavaScriptEngine 沿原实现明确报告未接入，不能据此宣称支持所有扩展 JS API。
+JavaScriptEngine 复用 NG 的 QuickJS/V8 隔离模块，返回值限制为 JSON 可表示的基本值；
+脚本在独立隔离进程/沙箱中执行，保留超时、内存和输出大小限制。
 源提交本身包含特定 suspend 扩展接口；本地夹具测试不代表任意 Mihon/Ansiomi APK
 与其二进制兼容。真实 APK、Manifest 合并、重复类及混淆验证单独记录。
 

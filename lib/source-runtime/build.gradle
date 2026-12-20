@@ -18,6 +18,6 @@ dependencies {
     api project(':lib:feature-api')
     api project(':lib:extension-compat')
     implementation libs.core.ktx
-    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.8.0'
+    implementation libs.kotlinx.serialization.protobuf
     testImplementation libs.junit
 }

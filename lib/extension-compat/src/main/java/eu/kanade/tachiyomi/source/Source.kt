@@ -7,12 +7,24 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import rx.Observable
 
 interface Source {
 
     val id: Long
 
     val name: String
+
+    @Deprecated("Use the language API instead")
+    val lang: String
+        get() = ""
+
+    val language: String
+        get() = when (lang) {
+            "all" -> "mul"
+            "", "other" -> "und"
+            else -> lang
+        }
 
     val supportsLatest: Boolean
 
@@ -32,4 +44,13 @@ interface Source {
     ): SMangaUpdate
 
     suspend fun getPageList(chapter: SChapter): List<Page>
+
+    @Deprecated("Use getMangaUpdate instead")
+    fun fetchMangaDetails(manga: SManga): Observable<SManga> = throw UnsupportedOperationException()
+
+    @Deprecated("Use getMangaUpdate instead")
+    fun fetchChapterList(manga: SManga): Observable<List<SChapter>> = throw UnsupportedOperationException()
+
+    @Deprecated("Use getPageList instead")
+    fun fetchPageList(chapter: SChapter): Observable<List<Page>> = throw UnsupportedOperationException()
 }

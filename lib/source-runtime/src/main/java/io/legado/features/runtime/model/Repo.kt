@@ -4,6 +4,7 @@ package io.legado.features.runtime.model
 
 import io.legado.features.runtime.ExtensionManifestContract
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.protobuf.ProtoNumber
 
 @Serializable
@@ -94,6 +95,7 @@ data class NetworkExtensionStore(
     @ProtoNumber(2) val badgeLabel: String = "",
     @ProtoNumber(3) val signingKey: String = "",
     @ProtoNumber(4) val contact: Contact? = null,
+    @ProtoNumber(5) val iconUrl: String? = null,
     @ProtoNumber(101) val extensionList: ExtensionList? = null,
     @ProtoNumber(102) val extensionListUrl: String? = null,
 ) {
@@ -117,7 +119,7 @@ data class NetworkExtensionStore(
         @ProtoNumber(5) val versionCode: Long = 0,
         @ProtoNumber(6) val versionName: String = "",
 
-        @ProtoNumber(7) val contentWarning: Int = 0,
+        @ProtoNumber(7) val contentWarning: ContentWarning = ContentWarning.UNSPECIFIED,
         @ProtoNumber(8) val sources: List<Source> = emptyList(),
     )
 
@@ -136,6 +138,25 @@ data class NetworkExtensionStore(
         @ProtoNumber(5) val mirrorUrls: List<String> = emptyList(),
         @ProtoNumber(7) val message: String? = null,
     )
+
+    @Serializable
+    enum class ContentWarning {
+        @ProtoNumber(0)
+        @JsonNames("CONTENT_WARNING_UNSPECIFIED")
+        UNSPECIFIED,
+
+        @ProtoNumber(1)
+        @JsonNames("CONTENT_WARNING_SAFE")
+        SAFE,
+
+        @ProtoNumber(2)
+        @JsonNames("CONTENT_WARNING_MIXED")
+        MIXED,
+
+        @ProtoNumber(3)
+        @JsonNames("CONTENT_WARNING_NSFW")
+        NSFW,
+    }
 }
 
 fun NetworkExtensionStore.ExtensionList.toAvailable(repo: MangaExtensionRepo): List<MangaExtension.Available> =
@@ -154,8 +175,8 @@ fun NetworkExtensionStore.ExtensionList.toAvailable(repo: MangaExtensionRepo): L
             versionName = extension.versionName,
             lang = lang,
             contentWarning = when (extension.contentWarning) {
-                2 -> ContentWarning.MIXED
-                3 -> ContentWarning.NSFW
+                NetworkExtensionStore.ContentWarning.MIXED -> ContentWarning.MIXED
+                NetworkExtensionStore.ContentWarning.NSFW -> ContentWarning.NSFW
                 else -> ContentWarning.SAFE
             },
             sources = extension.sources.map { source ->

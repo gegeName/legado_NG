@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Context
 import eu.kanade.tachiyomi.network.ExtensionInterceptorsProvider
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.interceptor.ChallengeCookieResolver
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
@@ -50,5 +51,6 @@ fun registerExtensionCompat(application: Application) {
         }
     }
     Injekt.addSingletonFactory { NetworkHelper(application) }
+    Injekt.addSingletonFactory { JavaScriptEngine(application) }
 }
 

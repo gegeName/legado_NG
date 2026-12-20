@@ -20,7 +20,7 @@ object ExtensionManifestContract {
     const val METADATA_EXTENSION_LIB = "tachiyomix.extensionLib"
     const val METADATA_CONTENT_WARNING = "tachiyomix.contentWarning"
 
-    val SUPPORTED_LIB_VERSIONS = listOf(1.4, 1.6)
+    val SUPPORTED_LIB_VERSIONS = listOf(1.4, 1.5, 1.6, 1.7)
 
     val ANIME_SUPPORTED_LIB_VERSIONS = listOf(14.0, 15.0, 16.0, 17.0)
 

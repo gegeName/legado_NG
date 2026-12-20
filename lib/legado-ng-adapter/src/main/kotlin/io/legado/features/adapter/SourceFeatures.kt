@@ -3,6 +3,7 @@ package io.legado.features.adapter
 import io.legado.features.api.source.SourceKey
 import io.legado.features.api.source.SourceProvider
 import io.legado.features.api.source.FilterSession
+import io.legado.features.api.source.ResolvedSourceResource
 import io.legado.features.api.host.ConfigPort
 import io.legado.features.runtime.SourceFilterStore
 
@@ -17,6 +18,7 @@ object SourceFeatures {
         catch (e: Throwable) { session.close(); throw e }
     }
     fun saveFilters(session: FilterSession) = SourceFilterStore(checkNotNull(config)).save(session)
+    suspend fun resolve(key: SourceKey, url: String): ResolvedSourceResource? = provider(key).resolve(key, url)
     fun provider(key: SourceKey): SourceProvider = when (key.provider) {
         "tvbox" -> TvBoxFeatures.provider()
         else -> ExtensionFeatures.provider(key)
