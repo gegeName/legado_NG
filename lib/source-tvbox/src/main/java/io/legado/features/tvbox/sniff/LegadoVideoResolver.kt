@@ -55,7 +55,7 @@ class LegadoVideoResolver(
             !extracted.isNullOrBlank() && isValidVideoUrl(extracted) -> return result(extracted)
         }
         log("嗅探未命中，执行原规则 HTML 回退")
-        val html = attempt { htmlFallback() }.orEmpty()
+        val html = withTimeoutOrNull(HTML_FALLBACK_TIMEOUT_MS) { attempt { htmlFallback() } }.orEmpty()
         val raw = htmlEmbedVideoRegex.find(html)?.groupValues?.get(1)
             ?: generalHtmlVideoRegex.find(html)?.groupValues?.get(1)
         val matched = raw?.let { runCatching { StringEscapeUtils.unescapeJava(it) }.getOrDefault(it) }
@@ -68,6 +68,7 @@ class LegadoVideoResolver(
 
     companion object {
         const val SNIFF_TIMEOUT_MS = 12_000L
+        const val HTML_FALLBACK_TIMEOUT_MS = 5_000L
         const val RESOURCE_REGEX = ".*(?:(?:\\.|\\/)(?:m3u8|mp4|flv|m4s|webm|mpd)(?:\\?.*)?$|(?:\\/m3u8\\/|\\/hls\\/|\\/playlist\\/|index\\.m3u8)).*"
         private val htmlEmbedVideoRegex = Regex(
             """(?:['"](?:url|video_url|link|file|src)['"]\s*[:=]\s*['"])(https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|flv|m4s|webm)(?:\?[^\s"'<>\\]*)?)(?:['"])""", RegexOption.IGNORE_CASE)

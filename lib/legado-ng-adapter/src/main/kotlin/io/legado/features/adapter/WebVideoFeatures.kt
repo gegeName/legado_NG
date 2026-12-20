@@ -15,6 +15,7 @@ object WebVideoFeatures {
         val headers: Map<String, String>, val successful: Boolean)
 
     fun isDash(text: String) = WebVideoUrls.dash(text)
+    fun isDirectVideo(url: String) = LegadoVideoResolver.isValidVideoUrl(url)
     fun isNetwork(url: String) = WebVideoUrls.network(url)
     fun playbackInput(captured: String?, fallback: String) = WebVideoUrls.playbackInput(captured, fallback)
     val resourceRegex get() = LegadoVideoResolver.RESOURCE_REGEX
