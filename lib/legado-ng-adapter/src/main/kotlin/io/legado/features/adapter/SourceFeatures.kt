@@ -6,11 +6,13 @@ import io.legado.features.api.source.FilterSession
 import io.legado.features.api.source.ResolvedSourceResource
 import io.legado.features.api.host.ConfigPort
 import io.legado.features.runtime.SourceFilterStore
+import io.legado.features.mihon.translateSourceLabelToChinese
 
 /** One source router serves all existing NG hooks. */
 object SourceFeatures {
     private var config: ConfigPort? = null
     fun configure(config: ConfigPort) { this.config = config }
+    fun translateLabel(text: String): String = translateSourceLabelToChinese(text)
     suspend fun filters(key: SourceKey, search: Boolean = false): FilterSession {
         val provider = provider(key)
         val session = if (search) provider.searchFilters(key) else provider.filters(key)

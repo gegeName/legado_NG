@@ -5,3 +5,5 @@ Owns plugin catalog/detail/chapter/page operations, per-request filter instances
 Image references retain page URLs and image URLs across process recreation. Images are fetched through the extension's own client/getImage implementation, with caller-owned streaming responses and cancellation.
 
 Tests use deterministic in-memory sources. Compatibility with arbitrary installed extension APK versions and actual sites is not established by these tests.
+
+Mihon 扩展筛选/设置标签的常用英文到中文映射也由模块提供；宿主仅在 UI 渲染字段时调用翻译函数。

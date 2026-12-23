@@ -1,6 +1,6 @@
-package io.legado.app.integration.source
+package io.legado.features.mihon
 
-internal fun translateToChinese(text: String): String {
+fun translateSourceLabelToChinese(text: String): String {
     if (text.isBlank()) return text
     val trimmed = text.trim()
 

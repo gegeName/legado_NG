@@ -63,18 +63,18 @@ object NgSourcePreferencesDialog {
 @Composable private fun PreferenceFields(fields: List<SourcePreferenceField>, change: (List<Int>, SourcePreferenceValue) -> Unit, activate: (List<Int>) -> Unit) {
     val arrow = painterResource(R.drawable.ic_ng_spinner_arrow_down)
     fields.forEach { field -> key(field.path) {
-        val title = translateToChinese(field.title)
-        val summary = translateToChinese(field.summary)
+        val title = SourceFeatures.translateLabel(field.title)
+        val summary = SourceFeatures.translateLabel(field.summary)
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             if (summary.isNotBlank()) Text(summary)
             when (field.kind) {
                 SourcePreferenceKind.GROUP -> { Text(title); PreferenceFields(field.children, change, activate) }
                 SourcePreferenceKind.BOOLEAN -> NgFormSelectField(title, field.value.checked.toString(), listOf(NgFormSelectOption("关闭", "false"), NgFormSelectOption("开启", "true")), { if (field.enabled) change(field.path, field.value.copy(checked = it.toBoolean())) }, arrowIcon = arrow)
-                SourcePreferenceKind.SELECT -> NgFormSelectField(title, field.value.text, field.choices.map { NgFormSelectOption(translateToChinese(it.second), it.first) }, { if (field.enabled) change(field.path, field.value.copy(text = it)) }, arrowIcon = arrow)
+                SourcePreferenceKind.SELECT -> NgFormSelectField(title, field.value.text, field.choices.map { NgFormSelectOption(SourceFeatures.translateLabel(it.second), it.first) }, { if (field.enabled) change(field.path, field.value.copy(text = it)) }, arrowIcon = arrow)
                 SourcePreferenceKind.MULTISELECT -> {
                     Text(title)
                     field.choices.forEach { (value, optionTitle) ->
-                        NgDialogTextActionButton(text = (if (value in field.value.selected) "✓ " else "○ ") + translateToChinese(optionTitle), enabled = field.enabled, onClick = {
+                        NgDialogTextActionButton(text = (if (value in field.value.selected) "✓ " else "○ ") + SourceFeatures.translateLabel(optionTitle), enabled = field.enabled, onClick = {
                             val values = field.value.selected.let { if (value in it) it - value else it + value }
                             change(field.path, field.value.copy(selected = values))
                         })

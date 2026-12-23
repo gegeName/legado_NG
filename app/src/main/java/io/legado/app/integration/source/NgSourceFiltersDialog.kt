@@ -65,7 +65,7 @@ object NgSourceFiltersDialog {
 @Composable private fun NgSourceFilterFields(fields: List<FilterDescriptor>, change: (List<Int>, FilterValue) -> Unit) {
     val arrow = painterResource(R.drawable.ic_ng_spinner_arrow_down)
     fields.forEach { field ->
-        val title = translateToChinese(field.title)
+        val title = SourceFeatures.translateLabel(field.title)
         when (field.kind) {
             FilterKind.HEADER -> Text(title)
             FilterKind.SEPARATOR -> Spacer(Modifier.height(8.dp))
@@ -77,7 +77,7 @@ object NgSourceFiltersDialog {
                 NgFormSelectField(
                     title,
                     field.value.selected.toString(),
-                    field.choices.mapIndexed { i, s -> NgFormSelectOption(translateToChinese(s), i.toString()) },
+                    field.choices.mapIndexed { i, s -> NgFormSelectOption(SourceFeatures.translateLabel(s), i.toString()) },
                     { change(field.path, field.value.copy(selected = it.toInt())) },
                     arrowIcon = arrow,
                 )
