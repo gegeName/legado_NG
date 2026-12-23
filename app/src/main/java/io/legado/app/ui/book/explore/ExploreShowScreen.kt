@@ -71,6 +71,8 @@ import io.legado.app.data.entities.rule.ExploreKind.Type
 import io.legado.app.ui.book.search.SearchBookCover
 import io.legado.app.ui.book.search.SearchCoverBitmapCache
 import io.legado.app.ui.book.search.SearchResultCard
+import io.legado.app.ui.design.components.compose.NgActionMenuMaterial
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.rememberNgExpandableActionMenuContentWidth
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
@@ -228,9 +230,7 @@ internal fun ExploreShowScreen(
                     role = NgMaterialRole.CONTENT,
                     liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
                     shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-                    style = NgGlassDefaults.bookDetailStyle(
-                        containerColor = colorResource(R.color.ng_surface_card)
-                    )
+                    style = NgGlassDefaults.contentCardStyle()
                 ) {
                     // Keep the header's space while the category overlay is visible.
                     if (categoryPanelVisible) {
@@ -370,9 +370,7 @@ internal fun ExploreShowScreen(
                         liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
                         shape = categoryShape,
                         contentPadding = PaddingValues(top = 4.dp),
-                        style = NgGlassDefaults.bookDetailStyle(
-                            containerColor = colorResource(R.color.ng_surface_card)
-                        )
+                        style = NgGlassDefaults.contentCardStyle()
                     ) {
                         ExploreCategoryPanel(
                             state = state,
@@ -658,6 +656,7 @@ private fun ExploreSectionDropdown(
                 items = items,
                 modifier = exploreDropdownMenuBounds(),
                 width = preferredMenuWidth,
+                material = NgActionMenuMaterial.STANDARD,
                 onItemClick = { item ->
                     menuState.close()
                     onSelectSection(item.itemId)
@@ -847,7 +846,7 @@ private fun ExploreContentToolbar(
             modifier = Modifier.weight(1f),
             color = colorResource(R.color.primaryText),
             fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -980,12 +979,10 @@ private fun ExploreBookGridCard(
         Text(
             text = book.name,
             color = colorResource(R.color.primaryText),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            style = NgContentTypography.captionName,
             maxLines = 2,
             minLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 18.sp
         )
         Text(
             text = book.author,
@@ -1020,7 +1017,7 @@ private fun ExploreErrorRow(error: String, onShowError: (String) -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(colorResource(R.color.ng_surface_card).copy(alpha = 0.76f))
+            .background(colorResource(R.color.ng_content_card_surface).copy(alpha = 0.76f))
             .clickable { onShowError(error) }
             .padding(14.dp)
     ) {
@@ -1044,7 +1041,7 @@ private fun ExploreContentErrorRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(colorResource(R.color.ng_surface_card).copy(alpha = 0.76f))
+            .background(colorResource(R.color.ng_content_card_surface).copy(alpha = 0.76f))
             .padding(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

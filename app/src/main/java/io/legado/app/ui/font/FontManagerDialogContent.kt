@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -24,18 +25,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.help.config.NgInterfaceFontStore
 import io.legado.app.help.font.FontFileEntry
+import io.legado.app.ui.design.components.compose.NgCheckbox
+import io.legado.app.ui.design.components.compose.NgCheckboxVariant
+import io.legado.app.ui.design.components.compose.NgCircularSelectionIndicator
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDotsLoadingIndicator
-import io.legado.app.ui.design.components.compose.LocalNgDialogColorMode
-import io.legado.app.ui.design.components.compose.NgDialogColorMode
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckboxVariant
 import io.legado.app.ui.design.components.compose.ngDialogContentCardColor
 import io.legado.app.ui.design.theme.NgTheme
 import kotlinx.coroutines.CancellationException
@@ -76,9 +77,7 @@ internal fun FontManagerDialogContent(
                 "本地字体",
                 Modifier.weight(1f),
                 color = Color(colors.onSurface),
-                fontSize = 20.sp,
-                lineHeight = 24.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = NgContentTypography.longListHeader,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -222,12 +221,11 @@ private fun FontManagerDialogRow(
                     Modifier.size(21.dp), tint = Color(colors.onSurfaceVariant).copy(alpha = .65f),
                 )
             } else {
-                NgFileSelectionCheckbox(
+                NgCheckbox(
                     checked = selected,
                     onCheckedChange = null,
                     enabled = enabled && selectable,
-                    variant = NgFileSelectionCheckboxVariant.COMPACT,
-                    checkmarkColor = fontManagerCheckmarkColor(),
+                    variant = NgCheckboxVariant.COMPACT,
                 )
             }
         }
@@ -241,8 +239,7 @@ private fun FontManagerDialogRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                asset.name, color = Color(colors.onSurface), fontSize = 15.sp,
-                lineHeight = 20.sp, fontWeight = FontWeight.Medium,
+                asset.name, color = Color(colors.onSurface), style = NgContentTypography.compactCardName,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -264,64 +261,70 @@ private fun FontManagerSelectionFooter(
 ) {
     val colors = NgTheme.colors
     val selectEnabled = enabled && hasSelectable
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.heightIn(min = 48.dp).triStateToggleable(
-                state = selectionState,
-                enabled = selectEnabled,
-                role = Role.Checkbox,
-                onClick = onSelectAll,
-            ).padding(end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TriStateCheckbox(
-                state = selectionState,
-                onClick = null,
-                enabled = selectEnabled,
-                modifier = Modifier.size(32.dp),
-                colors = CheckboxDefaults.colors(
-                    checkedColor = Color(colors.primary),
-                    checkmarkColor = fontManagerCheckmarkColor(),
-                    uncheckedColor = Color(colors.onSurfaceVariant).copy(alpha = .62f),
-                    disabledUncheckedColor = Color(colors.onSurfaceVariant).copy(alpha = .28f),
-                    disabledCheckedColor = Color(colors.primary).copy(alpha = .38f),
-                    disabledIndeterminateColor = Color(colors.primary).copy(alpha = .38f),
-                ),
+    Layout(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp),
+        content = {
+            Row(
+                Modifier.heightIn(min = 48.dp).triStateToggleable(
+                    state = selectionState,
+                    enabled = selectEnabled,
+                    role = Role.Checkbox,
+                    onClick = onSelectAll,
+                ).padding(end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NgCircularSelectionIndicator(
+                    state = selectionState,
+                    enabled = selectEnabled,
+                    modifier = Modifier.size(32.dp),
+                )
+                Text("全选", color = Color(colors.onSurface).copy(alpha = if (selectEnabled) 1f else .38f),
+                    fontSize = 14.sp, maxLines = 1)
+            }
+            VerticalDivider(Modifier.height(18.dp), color = Color(colors.outlineVariant).copy(alpha = .3f))
+            Text(
+                "已选 $selectedCount",
+                color = Color(colors.onSurfaceVariant), fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text("全选", color = Color(colors.onSurface).copy(alpha = if (selectEnabled) 1f else .38f),
-                fontSize = 14.sp, maxLines = 1)
-        }
-        VerticalDivider(Modifier.height(18.dp), color = Color(colors.outlineVariant).copy(alpha = .3f))
-        Text(
-            "已选 $selectedCount", Modifier.weight(1f).padding(start = 10.dp),
-            color = Color(colors.onSurfaceVariant), fontSize = 13.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        val deleteEnabled = enabled && selectedCount > 0
-        TextButton(
-            onClick = onDelete,
-            enabled = deleteEnabled,
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = Color(colors.error),
-                disabledContentColor = Color(colors.error).copy(alpha = .38f),
-            ),
-        ) {
-            Icon(painterResource(R.drawable.ic_book_info_delete), null, Modifier.size(22.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("删除", fontSize = 15.sp, maxLines = 1)
+            val deleteEnabled = enabled && selectedCount > 0
+            TextButton(
+                onClick = onDelete,
+                enabled = deleteEnabled,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = Color(colors.error),
+                    disabledContentColor = Color(colors.error).copy(alpha = .38f),
+                ),
+            ) {
+                Icon(painterResource(R.drawable.ic_book_info_delete), null, Modifier.size(22.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("删除", fontSize = 15.sp, maxLines = 1)
+            }
+        },
+    ) { children, bounds ->
+        val loose = bounds.copy(minWidth = 0, minHeight = 0)
+        val select = children[0].measure(loose)
+        val divider = children[1].measure(loose)
+        val count = children[2].measure(loose)
+        val delete = children[3].measure(loose)
+        val start = select.width + divider.width + 10.dp.roundToPx()
+        val stacked = start + count.width + delete.width > bounds.maxWidth
+        val rowHeight = maxOf(select.height, delete.height)
+        val body = if (stacked) count.height + rowHeight + 8.dp.roundToPx() else maxOf(count.height, rowHeight)
+        val height = bounds.constrainHeight(body)
+        layout(bounds.maxWidth, height) {
+            val center = Alignment.CenterVertically
+            val rowTop = if (stacked) height - rowHeight else 0
+            val available = height - rowTop
+            select.placeRelative(0, rowTop + center.align(select.height, available))
+            val dividerX = if (stacked) (bounds.maxWidth - divider.width) / 2 else select.width
+            divider.placeRelative(dividerX, rowTop + center.align(divider.height, available))
+            if (stacked) count.placeRelative(0, 6.dp.roundToPx())
+            else count.placeRelative(start, center.align(count.height, height))
+            delete.placeRelative(bounds.maxWidth - delete.width, rowTop + center.align(delete.height, available))
         }
     }
-}
-
-@Composable
-private fun fontManagerCheckmarkColor(): Color = if (LocalNgDialogColorMode.current == NgDialogColorMode.INHERIT_HOST) {
-    Color(NgTheme.colors.onPrimary)
-} else {
-    Color.White
 }
 
 @Composable

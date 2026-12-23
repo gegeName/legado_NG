@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.os.ConfigurationCompat
 import io.legado.app.R
 import io.legado.app.ui.design.components.compose.NgBookCover
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgIconButton
 import io.legado.app.ui.design.theme.NgTheme
 import java.time.Instant
@@ -324,8 +325,12 @@ private fun homeUpdatesBookGeometry(small: Boolean, itemWidth: Dp) = HomeUpdates
 private fun homeUpdatesTextMetrics(books: List<HomeUpdateBook>, width: Dp, small: Boolean): HomeUpdatesTextMetrics {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val nameStyle = LocalTextStyle.current.copy(fontSize = if (small) 10.sp else 11.sp,
-        lineHeight = if (small) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
+    val nameStyle = LocalTextStyle.current.copy(
+        fontSize = if (small) 10.sp else 11.sp,
+        lineHeight = if (small) 12.sp else 14.sp,
+        fontWeight = FontWeight(NgTheme.typography.contentNameWeight),
+        letterSpacing = 0.sp,
+    )
     val countStyle = LocalTextStyle.current.copy(fontSize = if (small) 9.sp else 10.sp,
         lineHeight = if (small) 12.sp else 14.sp, letterSpacing = 0.sp)
     val labels = books.map { homeUpdatesChapterCountLabel(it.updatedChapterCount) }
@@ -386,7 +391,7 @@ private fun HomeUpdatesSmallBooks(
             Text(stringResource(R.string.home_updates_page,
                 homeUpdatesClampedPage(pager?.currentPage ?: 0, books.size) + 1, pages),
                 modifier = Modifier.padding(top = 4.dp), color = secondary,
-                fontSize = 9.sp, lineHeight = 12.sp, maxLines = 1)
+                style = NgContentTypography.smallSummary, maxLines = 1)
         }
     }
 }

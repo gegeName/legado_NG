@@ -42,15 +42,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,8 +72,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -98,6 +95,7 @@ import io.legado.app.help.ai.imageFileExtension
 import io.legado.app.help.ai.imageMimeType
 import io.legado.app.help.ai.saveAiImageToAlbum
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.widget.compose.NgFunctionMenu
 import io.legado.app.ui.widget.compose.NgFunctionMenuAction
 import io.legado.app.ui.widget.compose.NgFunctionMenuVariant
@@ -204,14 +202,14 @@ internal fun rememberAiImageAttachmentActions(
     }
 
     return buildList {
-        add(NgFunctionMenuAction(Icons.Rounded.PhotoLibrary, stringResource(R.string.ai_image_photos)) {
+        add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_photo, stringResource(R.string.ai_image_photos)) {
             if (room <= 0) reportLimit() else {
                 launchedFor = targetId
                 onDismiss()
                 photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
         })
-        add(NgFunctionMenuAction(Icons.Rounded.CameraAlt, stringResource(R.string.ai_image_camera)) {
+        add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_camera, stringResource(R.string.ai_image_camera)) {
             if (room <= 0) reportLimit() else {
                 onDismiss()
                 val file = try {
@@ -233,12 +231,12 @@ internal fun rememberAiImageAttachmentActions(
                 }
             }
         })
-        add(NgFunctionMenuAction(Icons.Rounded.Collections, stringResource(R.string.ai_image_works)) {
+        add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_library_photo, stringResource(R.string.ai_image_works)) {
             onDismiss()
             worksFor = targetId
         })
         if (onDirect != null) {
-            add(NgFunctionMenuAction(Icons.Rounded.AutoAwesome, stringResource(R.string.ai_image_generate)) {
+            add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_sparkles, stringResource(R.string.ai_image_generate)) {
                 onDismiss()
                 onDirect()
             })
@@ -260,6 +258,7 @@ internal fun AiImageAttachmentMenuButton(
         ) {
             Icon(Icons.Rounded.Add, stringResource(R.string.ai_image_attach))
         }
+        if (!rememberNgMenuOpened(menu.expanded)) return@Box
         NgFunctionMenu(
             expanded = menu.expanded,
             onDismissRequest = menu::onDismissRequest,
@@ -349,7 +348,8 @@ internal fun AiImageWaitCard(wait: AiChatImageWait) {
                 }
             }
             Text(stringResource(R.string.ai_image_elapsed, elapsed),
-                modifier = Modifier.align(Alignment.End), style = MaterialTheme.typography.labelMedium)
+                modifier = Modifier.align(Alignment.End), style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Normal)
         }
     }
 }
@@ -387,7 +387,7 @@ internal fun AiChatImageResult(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Rounded.MoreHoriz,
+                        painterResource(R.drawable.ic_more_horiz),
                         contentDescription = stringResource(R.string.more),
                         modifier = Modifier.size(20.dp),
                         tint = Color.White,
@@ -399,26 +399,26 @@ internal fun AiChatImageResult(
                     expanded = true,
                     onDismissRequest = menu::onDismissRequest,
                     actions = buildList {
-                        add(NgFunctionMenuAction(Icons.Rounded.FileDownload, stringResource(R.string.action_download)) {
+                        add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_download, stringResource(R.string.action_download)) {
                             menu.close()
                             download()
                         })
-                        add(NgFunctionMenuAction(Icons.Rounded.PhotoLibrary, stringResource(R.string.ai_image_album_save_short)) {
+                        add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_photo_down, stringResource(R.string.ai_image_album_save_short)) {
                             menu.close()
                             saveToAlbum()
                         })
                         if (onEdit != null) {
-                            add(NgFunctionMenuAction(Icons.Rounded.Edit, stringResource(R.string.ai_image_continue)) {
+                            add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_photo_edit, stringResource(R.string.ai_image_continue)) {
                                 menu.close()
                                 onEdit()
                             })
                         }
-                        add(NgFunctionMenuAction(Icons.Rounded.Share, stringResource(R.string.share)) {
+                        add(NgFunctionMenuAction(R.drawable.ic_menu_tabler_share, stringResource(R.string.share)) {
                             menu.close()
                             share()
                         })
                     },
-                    width = 120.dp,
+                    minWidth = 120.dp,
                     openAboveAnchor = true,
                 )
             }

@@ -1,18 +1,27 @@
 package io.legado.app.ui.book.source.manage
 
+import android.util.LruCache
+import androidx.annotation.DrawableRes
+import androidx.annotation.IdRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,14 +49,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
@@ -55,32 +70,35 @@ import io.legado.app.R
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.BookSourceType
 import io.legado.app.data.entities.BookSourcePart
-import io.legado.app.help.config.NgVisualSystem
 import io.legado.app.model.CheckSourceTaskState
 import io.legado.app.model.CheckSourceTaskStatus
+import io.legado.app.ui.design.components.compose.NgCheckbox
+import io.legado.app.ui.design.components.compose.NgCheckboxVariant
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckboxVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
+import io.legado.app.ui.design.components.compose.NgReferenceKey
 import io.legado.app.ui.design.components.compose.NgSearchBar
 import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.NgVisualSurface
 import io.legado.app.ui.design.components.compose.ngSlideSelect
 import io.legado.app.ui.design.components.compose.rememberNgLazySlideSelectState
+import io.legado.app.ui.design.components.compose.rememberNgOrderedItems
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.splitNotBlank
+import java.text.BreakIterator
+import java.util.Locale
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
 private const val ADD_JS_ITEM_ID = 0x56000001
-private const val EXTENSIONS_ITEM_ID = 0x56000002
-private const val TVBOX_ITEM_ID = 0x56000003
 private const val FILTER_STATUS_PARENT_ITEM_ID = 0x56000100
 private const val FILTER_ALL_ITEM_ID = 0x56000101
 private const val FILTER_GROUP_PARENT_ITEM_ID = 0x56000200
@@ -94,8 +112,6 @@ internal sealed interface BookSourceManageAction {
     data object Back : BookSourceManageAction
     data object AddDeclarative : BookSourceManageAction
     data object AddJavaScript : BookSourceManageAction
-    data object ManageExtensions : BookSourceManageAction
-    data object ManageTvBox : BookSourceManageAction
     data object ImportLocal : BookSourceManageAction
     data object ImportOnline : BookSourceManageAction
     data object ImportQr : BookSourceManageAction
@@ -150,9 +166,6 @@ internal fun BookSourceManageScreen(
     checkTaskState: CheckSourceTaskState,
     onAction: (BookSourceManageAction) -> Unit,
 ) {
-    val totalSourceCount = remember(sources) {
-        sources.asSequence().map(BookSourcePart::bookSourceUrl).distinct().count()
-    }
     val enabledFilter = stringResource(R.string.enabled)
     val disabledFilter = stringResource(R.string.disabled)
     val loginFilter = stringResource(R.string.need_login)
@@ -215,7 +228,9 @@ internal fun BookSourceManageScreen(
         }
         BookSourceManageBottomDock(
             selectedCount = selectedUrls.size,
-            totalCount = totalSourceCount,
+            totalCount = remember(NgReferenceKey(sources)) {
+                sources.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl).size
+            },
             modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
             onAction = onAction,
         )
@@ -257,9 +272,7 @@ private fun BookSourceCheckTaskEntry(
             .padding(start = 14.dp, top = 6.dp, end = 14.dp, bottom = 2.dp),
         role = NgMaterialRole.CONTROL,
         shape = RoundedCornerShape(12.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_surface_card),
-        ),
+        style = NgGlassDefaults.contentCardStyle(),
     ) {
         Box(
             modifier = Modifier
@@ -329,6 +342,21 @@ private fun BookSourceCheckTaskEntry(
     }
 }
 
+private fun bookSourceMenuChoice(
+    @IdRes itemId: Int,
+    @StringRes titleRes: Int,
+    @DrawableRes iconRes: Int,
+    checked: Boolean,
+    title: String? = null,
+) = NgExpandableActionMenuItem(
+    itemId = itemId,
+    titleRes = titleRes,
+    iconRes = iconRes,
+    checked = checked,
+    title = title,
+    reserveIndicatorSpace = true,
+)
+
 @Composable
 private fun BookSourceManageTopBar(
     query: String,
@@ -375,43 +403,43 @@ private fun BookSourceManageTopBar(
         disabledExploreFilter,
     ) {
         listOf(
-            NgExpandableActionMenuItem(
+            bookSourceMenuChoice(
                 FILTER_ALL_ITEM_ID,
                 R.string.all,
-                R.drawable.ic_select_all,
+                R.drawable.ic_menu_tabler_select_all,
                 checked = activeQuery.isBlank(),
             ),
             NgExpandableActionMenuItem(
                 FILTER_STATUS_PARENT_ITEM_ID,
                 R.string.book_source_filter_status,
-                R.drawable.ic_check_circle_outline,
+                R.drawable.ic_menu_tabler_filter,
                 children = listOf(
-                    NgExpandableActionMenuItem(R.id.menu_enabled_group, R.string.enabled, R.drawable.ic_check, checked = activeQuery == enabledFilter),
-                    NgExpandableActionMenuItem(R.id.menu_disabled_group, R.string.disabled, R.drawable.ic_block_outline, checked = activeQuery == disabledFilter),
-                    NgExpandableActionMenuItem(R.id.menu_group_login, R.string.need_login, R.drawable.ic_lock_outline, checked = activeQuery == loginFilter),
-                    NgExpandableActionMenuItem(R.id.menu_enabled_explore_group, R.string.enabled_explore, R.drawable.ic_bottom_explore_e, checked = activeQuery == enabledExploreFilter),
-                    NgExpandableActionMenuItem(R.id.menu_disabled_explore_group, R.string.disabled_explore, R.drawable.ic_bottom_explore_e, checked = activeQuery == disabledExploreFilter),
+                    bookSourceMenuChoice(R.id.menu_enabled_group, R.string.enabled, R.drawable.ic_menu_tabler_circle_check, checked = activeQuery == enabledFilter),
+                    bookSourceMenuChoice(R.id.menu_disabled_group, R.string.disabled, R.drawable.ic_menu_tabler_ban, checked = activeQuery == disabledFilter),
+                    bookSourceMenuChoice(R.id.menu_group_login, R.string.need_login, R.drawable.ic_menu_tabler_lock, checked = activeQuery == loginFilter),
+                    bookSourceMenuChoice(R.id.menu_enabled_explore_group, R.string.enabled_explore, R.drawable.ic_menu_tabler_compass, checked = activeQuery == enabledExploreFilter),
+                    bookSourceMenuChoice(R.id.menu_disabled_explore_group, R.string.disabled_explore, R.drawable.ic_menu_tabler_compass_off, checked = activeQuery == disabledExploreFilter),
                 ),
             ),
             NgExpandableActionMenuItem(
                 FILTER_GROUP_PARENT_ITEM_ID,
                 R.string.book_source_filter_group,
-                R.drawable.ic_groups,
+                R.drawable.ic_menu_tabler_folders,
                 children = buildList {
                     add(
-                        NgExpandableActionMenuItem(
+                        bookSourceMenuChoice(
                             R.id.menu_group_null,
                             R.string.no_group,
-                            R.drawable.ic_clear,
+                            R.drawable.ic_menu_tabler_folder_off,
                             checked = activeQuery == noGroupFilter,
                         )
                     )
                     groups.forEachIndexed { index, group ->
                         add(
-                            NgExpandableActionMenuItem(
+                            bookSourceMenuChoice(
                                 GROUP_ITEM_ID_BASE + index,
                                 0,
-                                R.drawable.ic_groups,
+                                R.drawable.ic_menu_tabler_folder,
                                 title = group,
                                 checked = activeQuery == "$GROUP_QUERY_PREFIX$group",
                             )
@@ -423,14 +451,14 @@ private fun BookSourceManageTopBar(
     }
     val sortItems = remember(sort, sortAscending) {
         listOf(
-            NgExpandableActionMenuItem(SORT_DIRECTION_ITEM_ID, R.string.sort_desc, R.drawable.ic_swap_vert, checked = !sortAscending),
-            NgExpandableActionMenuItem(R.id.menu_sort_manual, R.string.sort_manual, R.drawable.ic_drag_handle, checked = sort == BookSourceSort.Default),
-            NgExpandableActionMenuItem(R.id.menu_sort_auto, R.string.sort_auto, R.drawable.ic_sort, checked = sort == BookSourceSort.Weight),
-            NgExpandableActionMenuItem(R.id.menu_sort_name, R.string.sort_by_name, R.drawable.ic_sort, checked = sort == BookSourceSort.Name),
-            NgExpandableActionMenuItem(R.id.menu_sort_url, R.string.sort_by_url, R.drawable.ic_web_outline, checked = sort == BookSourceSort.Url),
-            NgExpandableActionMenuItem(R.id.menu_sort_time, R.string.sort_by_lastUpdateTime, R.drawable.ic_history, checked = sort == BookSourceSort.Update),
-            NgExpandableActionMenuItem(R.id.menu_sort_respondTime, R.string.sort_by_respondTime, R.drawable.ic_network_check, checked = sort == BookSourceSort.Respond),
-            NgExpandableActionMenuItem(R.id.menu_sort_enable, R.string.is_enabled, R.drawable.ic_check_circle_outline, checked = sort == BookSourceSort.Enable),
+            bookSourceMenuChoice(SORT_DIRECTION_ITEM_ID, R.string.sort_desc, R.drawable.ic_menu_tabler_arrows_up_down, checked = !sortAscending),
+            bookSourceMenuChoice(R.id.menu_sort_manual, R.string.sort_manual, R.drawable.ic_menu_tabler_grip_vertical, checked = sort == BookSourceSort.Default),
+            bookSourceMenuChoice(R.id.menu_sort_auto, R.string.sort_auto, R.drawable.ic_menu_tabler_sparkles, checked = sort == BookSourceSort.Weight),
+            bookSourceMenuChoice(R.id.menu_sort_name, R.string.sort_by_name, R.drawable.ic_menu_tabler_sort_ascending_letters, checked = sort == BookSourceSort.Name),
+            bookSourceMenuChoice(R.id.menu_sort_url, R.string.sort_by_url, R.drawable.ic_menu_tabler_link, checked = sort == BookSourceSort.Url),
+            bookSourceMenuChoice(R.id.menu_sort_time, R.string.sort_by_lastUpdateTime, R.drawable.ic_menu_tabler_clock, checked = sort == BookSourceSort.Update),
+            bookSourceMenuChoice(R.id.menu_sort_respondTime, R.string.sort_by_respondTime, R.drawable.ic_menu_tabler_gauge, checked = sort == BookSourceSort.Respond),
+            bookSourceMenuChoice(R.id.menu_sort_enable, R.string.is_enabled, R.drawable.ic_menu_tabler_toggle_right, checked = sort == BookSourceSort.Enable),
         )
     }
     val mainMenuItems = remember(sortItems) {
@@ -438,51 +466,39 @@ private fun BookSourceManageTopBar(
             NgExpandableActionMenuItem(
                 R.id.menu_add_book_source,
                 R.string.add_book_source,
-                R.drawable.ic_add,
+                R.drawable.ic_menu_tabler_plus,
             ),
             NgExpandableActionMenuItem(
                 ADD_JS_ITEM_ID,
                 R.string.book_source_add_javascript,
-                R.drawable.ic_code,
-            ),
-            NgExpandableActionMenuItem(
-                EXTENSIONS_ITEM_ID,
-                0,
-                R.drawable.ic_ai_skill_puzzle,
-                title = "Mihon / Aniyomi 扩展",
-            ),
-            NgExpandableActionMenuItem(
-                TVBOX_ITEM_ID,
-                0,
-                R.drawable.ic_bookshelf_dock_video,
-                title = "TVBox 配置",
+                R.drawable.ic_menu_tabler_file_type_js,
             ),
             NgExpandableActionMenuItem(
                 R.id.menu_import_local,
                 R.string.import_local,
-                R.drawable.ic_folder_open,
+                R.drawable.ic_menu_tabler_folder_open,
                 dividerBefore = true,
             ),
             NgExpandableActionMenuItem(
                 R.id.menu_import_onLine,
                 R.string.import_on_line,
-                R.drawable.ic_outline_cloud_24,
+                R.drawable.ic_menu_tabler_cloud_download,
             ),
             NgExpandableActionMenuItem(
                 R.id.menu_import_qr,
                 R.string.import_by_qr_code,
-                R.drawable.ic_qr_code,
+                R.drawable.ic_menu_tabler_qrcode,
             ),
             NgExpandableActionMenuItem(
                 R.id.menu_group_manage,
                 R.string.group_manage,
-                R.drawable.ic_bookshelf_manage_filter_group,
+                R.drawable.ic_menu_tabler_settings,
                 dividerBefore = true,
             ),
             NgExpandableActionMenuItem(
                 R.id.action_sort,
                 R.string.sort,
-                R.drawable.ic_sort,
+                R.drawable.ic_menu_tabler_sort_descending,
                 dividerBefore = true,
                 children = sortItems,
             ),
@@ -577,8 +593,6 @@ private fun BookSourceManageTopBar(
                     when (item.itemId) {
                         R.id.menu_add_book_source -> onAction(BookSourceManageAction.AddDeclarative)
                         ADD_JS_ITEM_ID -> onAction(BookSourceManageAction.AddJavaScript)
-                        EXTENSIONS_ITEM_ID -> onAction(BookSourceManageAction.ManageExtensions)
-                        TVBOX_ITEM_ID -> onAction(BookSourceManageAction.ManageTvBox)
                         R.id.menu_import_local -> onAction(BookSourceManageAction.ImportLocal)
                         R.id.menu_import_onLine -> onAction(BookSourceManageAction.ImportOnline)
                         R.id.menu_import_qr -> onAction(BookSourceManageAction.ImportQr)
@@ -647,6 +661,8 @@ private fun BookSourceTopBarPopupButton(
             items = items,
             defaultExpandedItemIds = defaultExpandedItemIds,
             variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
+            minContentWidth = 136.dp,
             menuContainerColor = colorResource(R.color.ng_surface_card),
             properties = PopupProperties(focusable = true, clippingEnabled = false),
             onItemClick = { item ->
@@ -711,10 +727,8 @@ private fun BookSourceManagePanel(
     modifier: Modifier = Modifier,
 ) {
     val panelShape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp)
-    val panelStyle = NgGlassDefaults.bookDetailStyle(
-        containerColor = colorResource(R.color.ng_surface_card)
-    )
-    Box(
+    val panelStyle = NgGlassDefaults.contentCardStyle()
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 8.dp)
@@ -772,8 +786,8 @@ private fun BookSourceFlatList(
     canReorder: Boolean,
     onAction: (BookSourceManageAction) -> Unit,
 ) {
-    val sourceVersions = remember(sources) { sources.map { System.identityHashCode(it) } }
-    var orderedSources by remember(sourceVersions) { mutableStateOf(sources) }
+    val nameWidths = rememberBookSourceNameWidths()
+    var orderedSources by rememberNgOrderedItems(sources)
     val listState = rememberLazyListState()
     var isReordering by remember { mutableStateOf(false) }
     // Drag handles retain callbacks; source refreshes can replace the local list state.
@@ -815,38 +829,30 @@ private fun BookSourceFlatList(
         itemsIndexed(
             items = orderedSources,
             key = { _, source -> source.bookSourceUrl },
-            contentType = { _, _ -> "source" },
         ) { index, source ->
-            if (canReorder) {
-                ReorderableItem(
-                    state = reorderState,
-                    key = source.bookSourceUrl,
-                ) { _ ->
-                    val sortDescription = stringResource(R.string.sort)
-                    BookSourceManageRow(
-                        source = source,
-                        selected = source.bookSourceUrl in selectedUrls,
-                        showDivider = index < orderedSources.lastIndex,
-                        manualSort = true,
-                        onAction = onAction,
-                        modifier = Modifier,
-                        bodyDragModifier = Modifier
+            ReorderableItem(
+                state = reorderState,
+                key = source.bookSourceUrl,
+            ) { _ ->
+                val sortDescription = stringResource(R.string.sort)
+                BookSourceManageRow(
+                    source = source,
+                    nameWidths = nameWidths,
+                    selected = source.bookSourceUrl in selectedUrls,
+                    showDivider = index < orderedSources.lastIndex,
+                    manualSort = canReorder,
+                    onAction = onAction,
+                    modifier = Modifier,
+                    bodyDragModifier = if (canReorder) {
+                        Modifier
                             .longPressDraggableHandle(
                                 onDragStarted = { isReordering = true },
                                 onDragStopped = { currentOnDragStopped() },
                             )
-                            .semantics { contentDescription = sortDescription },
-                    )
-                }
-            } else {
-                BookSourceManageRow(
-                    source = source,
-                    selected = source.bookSourceUrl in selectedUrls,
-                    showDivider = index < orderedSources.lastIndex,
-                    manualSort = false,
-                    onAction = onAction,
-                    modifier = Modifier,
-                    bodyDragModifier = null,
+                            .semantics { contentDescription = sortDescription }
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -869,10 +875,9 @@ private fun BookSourceGroupedList(
     onAction: (BookSourceManageAction) -> Unit,
 ) {
     val noGroup = stringResource(R.string.no_group)
-    val sectionVersion = remember(sources) {
-        sources.map { Triple(it.bookSourceUrl, it.bookSourceName, it.bookSourceGroup) }
-    }
-    val sections = remember(sectionVersion, noGroup) {
+    val nameWidths = rememberBookSourceNameWidths()
+    // 分组还持有行数据和菜单回调所用的对象，同名同组的书源也可能切换了 JS 等能力。
+    val sections = remember(NgReferenceKey(sources), noGroup) {
         sources
             .flatMap { source ->
                 val sourceGroups = source.bookSourceGroup
@@ -903,11 +908,11 @@ private fun BookSourceGroupedList(
         modifier = Modifier.fillMaxSize(),
     ) {
         sections.forEach { section ->
-            item(key = "section:${section.key}", contentType = "section_header") {
+            item(key = "section:${section.key}") {
                 BookSourceSectionHeader(
                     section = section,
                     expanded = section.key in expandedSections,
-                    selected = section.sources.isNotEmpty() &&
+                    selected = section.sources.isNotEmpty() && section.sources.size <= selectedUrls.size &&
                         section.sources.all { it.bookSourceUrl in selectedUrls },
                     onAction = onAction,
                 )
@@ -916,16 +921,16 @@ private fun BookSourceGroupedList(
                 items(
                     items = section.sources,
                     key = { source -> "${section.key}:${source.bookSourceUrl}" },
-                    contentType = { "source" },
                 ) { source ->
                     BookSourceManageRow(
                         source = source,
+                        nameWidths = nameWidths,
                         selected = source.bookSourceUrl in selectedUrls,
                         showDivider = true,
                         manualSort = false,
                         onAction = onAction,
                         modifier = Modifier
-                            .background(colorResource(R.color.ng_surface_card)),
+                            .background(colorResource(R.color.ng_content_card_surface)),
                         bodyDragModifier = null,
                     )
                 }
@@ -943,9 +948,7 @@ private fun BookSourceSectionHeader(
     onAction: (BookSourceManageAction) -> Unit,
 ) {
     val cardShape = RoundedCornerShape(10.dp)
-    val cardStyle = NgGlassDefaults.bookDetailStyle(
-        containerColor = colorResource(R.color.ng_surface_card)
-    )
+    val cardStyle = NgGlassDefaults.contentCardStyle()
     Column {
         NgVisualSurface(
             modifier = Modifier
@@ -955,7 +958,6 @@ private fun BookSourceSectionHeader(
             cornerRadius = 10.dp,
             shape = cardShape,
             style = cardStyle,
-            visualSystemOverride = NgVisualSystem.TRANSPARENT_GLASS,
         ) {
             Row(
                 modifier = Modifier
@@ -980,12 +982,12 @@ private fun BookSourceSectionHeader(
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                NgFileSelectionCheckbox(
+                NgCheckbox(
                     checked = selected,
                     onCheckedChange = {
                         onAction(BookSourceManageAction.SectionSelectionChanged(section.sources, it))
                     },
-                    variant = NgFileSelectionCheckboxVariant.COMPACT,
+                    variant = NgCheckboxVariant.COMPACT,
                 )
                 Box(
                     Modifier
@@ -1011,7 +1013,7 @@ private fun BookSourceSectionHeader(
                 Box(
                     modifier = Modifier
                         .widthIn(min = 28.dp)
-                        .height(20.dp)
+                        .heightIn(min = 20.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(NgTheme.colors.surfaceContainerLow)),
                     contentAlignment = Alignment.Center,
@@ -1050,6 +1052,7 @@ private fun BookSourceSectionHeader(
 @Composable
 private fun BookSourceManageRow(
     source: BookSourcePart,
+    nameWidths: BookSourceNameWidths,
     selected: Boolean,
     showDivider: Boolean,
     manualSort: Boolean,
@@ -1057,8 +1060,6 @@ private fun BookSourceManageRow(
     modifier: Modifier,
     bodyDragModifier: Modifier?,
 ) {
-    val menuState = remember(source.bookSourceUrl) { NgPopupToggleState() }
-    var menuCreated by remember(source.bookSourceUrl) { mutableStateOf(false) }
     val titleColor = Color(NgTheme.colors.onSurface).copy(
         alpha = if (source.enabled) 1f else 0.52f,
     )
@@ -1066,79 +1067,28 @@ private fun BookSourceManageRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .heightIn(min = 52.dp)
                 .clickable {
                     onAction(BookSourceManageAction.SelectionChanged(source, !selected))
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NgFileSelectionCheckbox(
+            NgCheckbox(
                 checked = selected,
                 onCheckedChange = {
                     onAction(BookSourceManageAction.SelectionChanged(source, it))
                 },
-                variant = NgFileSelectionCheckboxVariant.COMPACT,
+                variant = NgCheckboxVariant.COMPACT,
             )
-            Row(
+            BookSourceNameAndTags(
+                source = source,
+                nameWidths = nameWidths,
+                titleColor = titleColor,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
+                    .heightIn(min = 52.dp)
                     .then(bodyDragModifier ?: Modifier),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(start = 2.dp, end = 4.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Text(
-                        text = source.bookSourceName,
-                        color = titleColor,
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    source.formatTagLabel()?.let { labelRes ->
-                        BookSourceMiniTag(
-                            text = stringResource(labelRes),
-                            containerColor = Color(NgTheme.colors.primaryContainer),
-                            contentColor = Color(NgTheme.colors.primary),
-                        )
-                    }
-                    BookSourceMiniTag(
-                        text = stringResource(source.typeTagLabel()),
-                        containerColor = Color(NgTheme.colors.primaryContainer),
-                        contentColor = Color(NgTheme.colors.primary),
-                    )
-                    if (source.hasSearchUrl) {
-                        BookSourceMiniTag(
-                            text = stringResource(R.string.book_source_capability_search_short),
-                            containerColor = colorResource(
-                                if (source.enabled) R.color.ng_success_container else R.color.ng_error_container
-                            ),
-                            contentColor = colorResource(
-                                if (source.enabled) R.color.ng_success else R.color.ng_error
-                            ),
-                        )
-                    }
-                    if (source.hasExploreUrl) {
-                        BookSourceMiniTag(
-                            text = stringResource(R.string.book_source_capability_explore_short),
-                            containerColor = colorResource(
-                                if (source.enabledExplore) R.color.ng_info_container else R.color.ng_error_container
-                            ),
-                            contentColor = colorResource(
-                                if (source.enabledExplore) R.color.ng_info else R.color.ng_error
-                            ),
-                        )
-                    }
-                }
-            }
+            )
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -1155,60 +1105,7 @@ private fun BookSourceManageRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (menuState.expanded) {
-                                Color(NgTheme.colors.selectedContainer)
-                            } else {
-                                Color.Transparent
-                            }
-                        )
-                        .clickable {
-                            menuCreated = true
-                            menuState.onAnchorClick()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_more_vert),
-                        contentDescription = stringResource(R.string.menu),
-                        tint = if (menuState.expanded) {
-                            Color(NgTheme.colors.primary)
-                        } else {
-                            Color(NgTheme.colors.onSurface)
-                        },
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                if (menuCreated) {
-                    val menuItems = remember(source.hasSearchUrl, source.hasLoginUrl, manualSort) {
-                        sourceMenuItems(source, manualSort)
-                    }
-                    NgExpandableActionMenu(
-                        expanded = menuState.expanded,
-                        onDismissRequest = menuState::onDismissRequest,
-                        items = menuItems,
-                        onItemClick = {
-                            menuState.close()
-                            onAction(
-                                when (it.itemId) {
-                                    R.id.menu_edit -> BookSourceManageAction.Edit(source)
-                                    R.id.menu_top -> BookSourceManageAction.Top(source)
-                                    R.id.menu_bottom -> BookSourceManageAction.Bottom(source)
-                                    R.id.menu_login -> BookSourceManageAction.Login(source)
-                                    R.id.menu_search -> BookSourceManageAction.Search(source)
-                                    R.id.menu_debug_source -> BookSourceManageAction.Debug(source)
-                                    else -> BookSourceManageAction.Delete(source)
-                                }
-                            )
-                        },
-                    )
-                }
-            }
+            BookSourceRowMenu(source, manualSort, onAction)
             Spacer(Modifier.width(4.dp))
         }
         if (showDivider) {
@@ -1221,6 +1118,70 @@ private fun BookSourceManageRow(
     }
 }
 
+@Composable
+private fun BookSourceRowMenu(
+    source: BookSourcePart,
+    manualSort: Boolean,
+    onAction: (BookSourceManageAction) -> Unit,
+) {
+    // 滚动时不为途经的每一行创建弹窗。首次点击后保留状态，交给菜单完成退出动画和防重开。
+    var state by remember(source.bookSourceUrl) { mutableStateOf<NgPopupToggleState?>(null) }
+    val expanded = state?.expanded == true
+    Box {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (expanded) {
+                        Color(NgTheme.colors.selectedContainer)
+                    } else {
+                        Color.Transparent
+                    }
+                )
+                .clickable {
+                    val menu = state ?: NgPopupToggleState().also { state = it }
+                    menu.onAnchorClick()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_more_vert),
+                contentDescription = stringResource(R.string.menu),
+                tint = if (expanded) {
+                    Color(NgTheme.colors.primary)
+                } else {
+                    Color(NgTheme.colors.onSurface)
+                },
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        val menuState = state ?: return@Box
+        NgExpandableActionMenu(
+            expanded = expanded,
+            onDismissRequest = menuState::onDismissRequest,
+            items = remember(source.hasSearchUrl, source.hasLoginUrl, manualSort) {
+                sourceMenuItems(source, manualSort)
+            },
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
+            onItemClick = {
+                menuState.close()
+                onAction(
+                    when (it.itemId) {
+                        R.id.menu_edit -> BookSourceManageAction.Edit(source)
+                        R.id.menu_top -> BookSourceManageAction.Top(source)
+                        R.id.menu_bottom -> BookSourceManageAction.Bottom(source)
+                        R.id.menu_login -> BookSourceManageAction.Login(source)
+                        R.id.menu_search -> BookSourceManageAction.Search(source)
+                        R.id.menu_debug_source -> BookSourceManageAction.Debug(source)
+                        else -> BookSourceManageAction.Delete(source)
+                    }
+                )
+            },
+        )
+    }
+}
+
 private fun sourceMenuItems(
     source: BookSourcePart,
     manualSort: Boolean,
@@ -1229,26 +1190,26 @@ private fun sourceMenuItems(
         NgExpandableActionMenuItem(
             R.id.menu_edit,
             R.string.edit,
-            R.drawable.ic_edit,
+            R.drawable.ic_menu_tabler_edit,
         )
     )
     if (source.hasSearchUrl) {
-        add(NgExpandableActionMenuItem(R.id.menu_search, R.string.search, R.drawable.ic_search))
+        add(NgExpandableActionMenuItem(R.id.menu_search, R.string.search, R.drawable.ic_menu_tabler_search))
     }
-    add(NgExpandableActionMenuItem(R.id.menu_debug_source, R.string.debug, R.drawable.ic_bug_report))
+    add(NgExpandableActionMenuItem(R.id.menu_debug_source, R.string.debug, R.drawable.ic_menu_tabler_bug))
     if (source.hasLoginUrl) {
-        add(NgExpandableActionMenuItem(R.id.menu_login, R.string.login, R.drawable.ic_lock_outline))
+        add(NgExpandableActionMenuItem(R.id.menu_login, R.string.login, R.drawable.ic_menu_tabler_login_2))
     }
     if (manualSort) {
         add(
             NgExpandableActionMenuItem(
                 R.id.menu_top,
                 R.string.to_top,
-                R.drawable.ic_arrow_drop_up,
+                R.drawable.ic_menu_tabler_arrow_bar_to_up,
                 dividerBefore = true,
             )
         )
-        add(NgExpandableActionMenuItem(R.id.menu_bottom, R.string.to_bottom, R.drawable.ic_arrow_down))
+        add(NgExpandableActionMenuItem(R.id.menu_bottom, R.string.to_bottom, R.drawable.ic_menu_tabler_arrow_bar_to_down))
     }
     add(
         NgExpandableActionMenuItem(
@@ -1261,19 +1222,136 @@ private fun sourceMenuItems(
     )
 }
 
+/** 仅在当前列表内复用短前缀的像素宽度，不保留书源或文字排版结果。 */
+internal class BookSourceNameWidths(
+    val style: TextStyle,
+    private val measurer: TextMeasurer,
+) {
+    private val recent = LruCache<String, Int>(128)
+
+    fun minimumWidth(name: String): Int {
+        // 按字素截取，仅在还有后文时预留省略号。
+        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(name) }
+        val end = iterator.next(4)
+        val sample = if (end == BreakIterator.DONE || end == name.length) name else name.take(end) + "…"
+        return recent.get(sample) ?: measurer.measure(
+            sample, style = style, maxLines = 1, softWrap = false,
+        ).size.width.also { recent.put(sample, it) }
+    }
+}
+
 @Composable
-private fun BookSourceMiniTag(
+internal fun rememberBookSourceNameWidths(): BookSourceNameWidths {
+    val style = NgContentTypography.denseListName
+    // 密度、字号缩放、布局方向或字体解析器改变时，Compose 会替换测量器。
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    return remember(style, measurer) { BookSourceNameWidths(style, measurer) }
+}
+
+/** 优先给书源名留出四个字的空间。窄屏或大字号下把能力标签移到下一行。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BookSourceNameAndTags(
+    source: BookSourcePart,
+    titleColor: Color,
+    nameWidths: BookSourceNameWidths,
+    modifier: Modifier = Modifier,
+) {
+    val name = source.bookSourceName
+    val minNameWidth = remember(name, nameWidths) { nameWidths.minimumWidth(name) }
+    Layout(
+        modifier = modifier,
+        content = {
+            Text(
+                text = name,
+                modifier = Modifier.padding(start = 2.dp, end = 4.dp),
+                color = titleColor,
+                style = nameWidths.style,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                source.formatTagLabel()?.let { labelRes ->
+                    BookSourceMiniTag(
+                        text = stringResource(labelRes),
+                        containerColor = Color(NgTheme.colors.primaryContainer),
+                        contentColor = Color(NgTheme.colors.primary),
+                    )
+                }
+                BookSourceMiniTag(
+                    text = stringResource(source.typeTagLabel()),
+                    containerColor = Color(NgTheme.colors.primaryContainer),
+                    contentColor = Color(NgTheme.colors.primary),
+                )
+                if (source.hasSearchUrl) {
+                    BookSourceMiniTag(
+                        text = stringResource(R.string.book_source_capability_search_short),
+                        containerColor = colorResource(
+                            if (source.enabled) R.color.ng_success_container else R.color.ng_error_container
+                        ),
+                        contentColor = colorResource(
+                            if (source.enabled) R.color.ng_success else R.color.ng_error
+                        ),
+                    )
+                }
+                if (source.hasExploreUrl) {
+                    BookSourceMiniTag(
+                        text = stringResource(R.string.book_source_capability_explore_short),
+                        containerColor = colorResource(
+                            if (source.enabledExplore) R.color.ng_info_container else R.color.ng_error_container
+                        ),
+                        contentColor = colorResource(
+                            if (source.enabledExplore) R.color.ng_info else R.color.ng_error
+                        ),
+                    )
+                }
+            }
+        },
+    ) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val labels = children[1].measure(loose)
+        val remaining = loose.maxWidth - labels.width
+        val inline = remaining >= minNameWidth + 2.dp.roundToPx() + 4.dp.roundToPx()
+        val titleConstraints = if (inline && constraints.hasBoundedWidth) loose.copy(maxWidth = remaining) else loose
+        val title = children[0].measure(titleConstraints)
+        val gap = 2.dp.roundToPx()
+        val contentHeight = if (inline) maxOf(title.height, labels.height) else title.height + gap + labels.height
+        val height = constraints.constrainHeight(contentHeight + if (inline) 0 else 8.dp.roundToPx())
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else {
+            constraints.constrainWidth(title.width + labels.width)
+        }
+        layout(width, height) {
+            if (inline) {
+                title.placeRelative(0, (height - title.height) / 2)
+                labels.placeRelative(width - labels.width, (height - labels.height) / 2)
+            } else {
+                val top = (height - contentHeight) / 2
+                title.placeRelative(0, top)
+                labels.placeRelative(0, top + title.height + gap)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.BookSourceMiniTag(
     text: String,
     containerColor: Color,
     contentColor: Color,
 ) {
-    Surface(shape = RoundedCornerShape(5.dp), color = containerColor) {
+    Surface(
+        modifier = Modifier.align(Alignment.CenterVertically),
+        shape = RoundedCornerShape(5.dp),
+        color = containerColor,
+    ) {
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
             color = contentColor,
-            fontSize = 9.sp,
-            lineHeight = 11.sp,
+            style = NgContentTypography.compactLabel,
             maxLines = 1,
         )
     }

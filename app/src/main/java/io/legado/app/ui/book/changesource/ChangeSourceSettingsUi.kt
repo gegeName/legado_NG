@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -24,12 +21,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
+import io.legado.app.ui.design.components.compose.NgActionDialogTitle
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
@@ -53,6 +52,7 @@ internal fun ChangeSourceSettingsContent(
     onToggleLoadInfo: () -> Unit,
     onToggleLoadToc: () -> Unit,
     showAdditionalSettings: Boolean = true,
+    dialogHeader: Boolean = false,
 ) {
     NgDrawerThemeProvider(
         snapshot = NgTheme.snapshot,
@@ -63,7 +63,7 @@ internal fun ChangeSourceSettingsContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(72.dp)
+                    .height(if (dialogHeader) 64.dp else 72.dp)
                     .padding(horizontal = 8.dp),
             ) {
                 IconButton(
@@ -71,13 +71,19 @@ internal fun ChangeSourceSettingsContent(
                     modifier = Modifier.align(Alignment.CenterStart).size(48.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        painter = painterResource(R.drawable.ic_chevron_left_search),
                         contentDescription = stringResource(R.string.back),
                         modifier = Modifier.size(24.dp),
                         tint = Color(NgTheme.colors.onSurface),
                     )
                 }
-                Text(
+                if (dialogHeader) {
+                    NgActionDialogTitle(
+                        title = stringResource(R.string.change_source_settings),
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 48.dp),
+                        maxLines = 1,
+                    )
+                } else Text(
                     text = stringResource(R.string.change_source_settings),
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 48.dp),
                     color = Color(NgTheme.colors.onSurface),
@@ -172,8 +178,10 @@ internal fun ChangeSourceMoreMenu(
     onGroupSelected: (String) -> Unit,
     onClose: () -> Unit,
     onRefreshList: (() -> Unit)? = null,
+    dialogHeader: Boolean = false,
 ) {
     ChangeSourceMoreMenu(
+        dialogHeader = dialogHeader,
         selectedGroup = settings.selectedGroup,
         groups = settings.groups,
         onOpenSettings = onOpenSettings,
@@ -194,6 +202,7 @@ internal fun ChangeSourceMoreMenu(
     onOpenSourceManage: (() -> Unit)? = null,
     onRefreshList: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
+    dialogHeader: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val groupTitle = if (selectedGroup.isBlank()) {
@@ -208,7 +217,7 @@ internal fun ChangeSourceMoreMenu(
                 NgExpandableActionMenuItem(
                     itemId = MENU_SOURCE_MANAGE,
                     titleRes = R.string.book_source_manage,
-                    iconRes = R.drawable.ic_cfg_source,
+                    iconRes = R.drawable.ic_menu_tabler_books,
                 )
             )
         }
@@ -217,7 +226,7 @@ internal fun ChangeSourceMoreMenu(
                 NgExpandableActionMenuItem(
                     itemId = MENU_REFRESH_LIST,
                     titleRes = R.string.refresh_list,
-                    iconRes = R.drawable.ic_refresh_black_24dp,
+                    iconRes = R.drawable.ic_menu_tabler_refresh,
                 )
             )
         }
@@ -225,7 +234,7 @@ internal fun ChangeSourceMoreMenu(
             NgExpandableActionMenuItem(
                 itemId = MENU_SETTINGS,
                 titleRes = R.string.change_source_settings,
-                iconRes = R.drawable.ic_settings,
+                iconRes = R.drawable.ic_menu_tabler_settings_2,
                 navigation = true,
             )
         )
@@ -234,7 +243,7 @@ internal fun ChangeSourceMoreMenu(
                 itemId = MENU_GROUP,
                 titleRes = 0,
                 title = groupTitle,
-                iconRes = R.drawable.ic_groups,
+                iconRes = R.drawable.ic_menu_tabler_folders,
                 children = buildList {
                     add(
                         NgExpandableActionMenuItem(
@@ -242,6 +251,7 @@ internal fun ChangeSourceMoreMenu(
                             titleRes = 0,
                             title = allGroupsTitle,
                             iconRes = 0,
+                            reserveIndicatorSpace = true,
                             checked = selectedGroup.isBlank(),
                         )
                     )
@@ -252,6 +262,7 @@ internal fun ChangeSourceMoreMenu(
                                 titleRes = 0,
                                 title = group,
                                 iconRes = 0,
+                                reserveIndicatorSpace = true,
                                 checked = selectedGroup == group,
                             )
                         )
@@ -264,7 +275,7 @@ internal fun ChangeSourceMoreMenu(
                 NgExpandableActionMenuItem(
                     itemId = MENU_CLOSE,
                     titleRes = R.string.close,
-                    iconRes = R.drawable.ic_baseline_close,
+                    iconRes = R.drawable.ic_menu_tabler_x,
                 )
             )
         }
@@ -275,11 +286,18 @@ internal fun ChangeSourceMoreMenu(
             onClick = { expanded = true },
             modifier = Modifier.size(48.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
+            if (dialogHeader) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_grid_menu),
+                    contentDescription = stringResource(R.string.menu),
+                    tint = Color(NgTheme.colors.onSurface),
+                    modifier = Modifier.size(20.dp),
+                )
+            } else Icon(
+                painter = painterResource(R.drawable.ic_more_vert),
                 contentDescription = stringResource(R.string.menu),
                 tint = Color(NgTheme.colors.onSurface),
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
         NgExpandableActionMenu(
@@ -300,7 +318,7 @@ internal fun ChangeSourceMoreMenu(
                     }
                 }
             },
-            width = 152.dp,
+            minContentWidth = 136.dp,
             rowMinHeight = 44.dp,
             menuContainerColor = Color(NgTheme.colors.cardContainer).copy(alpha = 1f),
             variant = NgExpandableActionMenuVariant.DRILL_IN,

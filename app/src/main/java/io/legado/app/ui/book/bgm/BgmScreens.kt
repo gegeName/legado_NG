@@ -5,8 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +39,9 @@ import io.legado.app.R
 import io.legado.app.help.bgm.*
 import io.legado.app.ui.design.components.NgButtonVariant
 import io.legado.app.ui.design.components.compose.*
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgContentTypography
+import io.legado.app.ui.design.components.compose.NgMessageContent
 import io.legado.app.ui.design.theme.NgTheme
 
 /** Display-only state. Catalogue, selection and account jobs belong to the screen owner. */
@@ -91,14 +92,18 @@ internal fun BgmText(text: String, modifier: Modifier = Modifier, secondary: Boo
     strong: Boolean = false, maxLines: Int = 1) {
     Text(text, modifier, color = Color(if (secondary) NgTheme.colors.onSurfaceVariant else NgTheme.colors.onSurface),
         fontSize = if (secondary) 13.sp else 16.sp, lineHeight = if (secondary) 18.sp else 22.sp,
-        fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal,
+        fontWeight = when {
+            strong -> FontWeight.Medium
+            secondary -> FontWeight.Normal
+            else -> NgContentTypography.nameWeight
+        },
         maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
 internal fun BgmIcon(@DrawableRes icon: Int, description: String? = null, modifier: Modifier = Modifier,
     tint: Color = Color(NgTheme.colors.onSurface)) {
-    Icon(painterResource(icon), description, modifier.size(22.dp), tint)
+    Icon(painterResource(icon), description, modifier.size(if (icon == R.drawable.ic_more_vert) 20.dp else 22.dp), tint)
 }
 
 @Composable
@@ -185,11 +190,11 @@ internal fun BgmLocalLibraryContent(state: BgmLibraryUiState, onBack: () -> Unit
     val selectable = listening || state.selectingForPlayback || state.managing
     val toolbarActions: @Composable RowScope.() -> Unit = {
         BgmToolbarMenu(actions = buildList {
-            add(BgmSelectionAction("添加音乐", R.drawable.ic_bgm_menu_add, onAddLocal))
-            add(BgmSelectionAction("重新扫描", R.drawable.ic_bgm_menu_refresh, onScanLocal))
-            add(BgmSelectionAction("导入文件副本", R.drawable.ic_bgm_import_file, onCopyLocal))
+            add(BgmSelectionAction("添加音乐", R.drawable.ic_menu_tabler_plus, onAddLocal))
+            add(BgmSelectionAction("重新扫描", R.drawable.ic_menu_tabler_refresh, onScanLocal))
+            add(BgmSelectionAction("导入文件副本", R.drawable.ic_menu_tabler_file_import, onCopyLocal))
             if (!listening && !state.selectingForPlayback) add(BgmSelectionAction(if (state.managing) "完成管理" else "批量管理",
-                if (state.managing) R.drawable.ic_bgm_menu_done else R.drawable.ic_bgm_manage, onManage))
+                if (state.managing) R.drawable.ic_menu_tabler_check else R.drawable.ic_menu_tabler_select_all, onManage))
         }, sortOptions = listOf("最近添加", "歌曲名称"), selectedSortIndex = if (state.sortByName) 1 else 0,
             onSort = { if ((it == 1) != state.sortByName) onSort() }, enabled = !busy)
     }
@@ -216,7 +221,7 @@ internal fun BgmLocalLibraryContent(state: BgmLibraryUiState, onBack: () -> Unit
         val listBottomSpacing = when {
             listening -> 0.dp
             selectable -> 8.dp
-            state.previewKey != null -> BgmPreviewBottomSpace
+            state.previewKey != null -> 0.dp
             else -> 16.dp
         }
         Box(Modifier.weight(1f).padding(top = if (listening) 0.dp else 10.dp, bottom = listBottomSpacing)) {
@@ -242,13 +247,13 @@ internal fun BgmLocalLibraryContent(state: BgmLibraryUiState, onBack: () -> Unit
                         query = state.query, trailing = if (listening) {
                             if (track.localReference != null) {
                                 { BgmListeningTrackActions(listOf(BgmSelectionAction("重新定位文件",
-                                    R.drawable.ic_folder_open, { onRelocateLocal(track) })), enabled = !busy) }
+                                    R.drawable.ic_menu_tabler_folder_open, { onRelocateLocal(track) })), enabled = !busy) }
                             } else null
                         } else {
                             {
                                 BgmLocalActions(buildList {
-                                    if (track.localReference != null) add(BgmLocalAction("重新定位文件", R.drawable.ic_folder_open, { onRelocateLocal(track) }))
-                                    add(BgmLocalAction("移出曲库", R.drawable.ic_bgm_playlist_remove, { onRemoveTrack(track) }, danger = true))
+                                    if (track.localReference != null) add(BgmLocalAction("重新定位文件", R.drawable.ic_menu_tabler_folder_open, { onRelocateLocal(track) }))
+                                    add(BgmLocalAction("移出曲库", R.drawable.ic_menu_tabler_playlist_x, { onRemoveTrack(track) }, danger = true))
                                 }, enabled = !busy)
                             }
                         })
@@ -270,20 +275,18 @@ internal fun BgmLocalLibraryContent(state: BgmLibraryUiState, onBack: () -> Unit
             BgmSelectionDock(selection, state.tracks.size, onSelectAll, onInvertSelection,
                 actions = buildList {
                     if (listening) {
-                        add(BgmSelectionAction("加入当前列表", R.drawable.ic_bgm_playlist_add, onAppend, enabled = selection > 0))
-                        add(BgmSelectionAction("替换当前列表", R.drawable.ic_play_outline_24dp, onApply, enabled = selection > 0))
+                        add(BgmSelectionAction("加入当前列表", R.drawable.ic_menu_tabler_playlist_add, onAppend, enabled = selection > 0))
+                        add(BgmSelectionAction("替换当前列表", R.drawable.ic_menu_tabler_playlist, onApply, enabled = selection > 0))
                     } else if (state.selectingForPlayback) {
-                        add(BgmSelectionAction("设为背景音乐", R.drawable.ic_play_outline_24dp, onApply, enabled = selection > 0))
-                        add(BgmSelectionAction("加入当前列表", R.drawable.ic_bgm_playlist_add, onAppend, enabled = selection > 0))
+                        add(BgmSelectionAction("设为背景音乐", R.drawable.ic_menu_tabler_music, onApply, enabled = selection > 0))
+                        add(BgmSelectionAction("加入当前列表", R.drawable.ic_menu_tabler_playlist_add, onAppend, enabled = selection > 0))
                     } else if (state.managing) {
-                        add(BgmSelectionAction("移出曲库", R.drawable.ic_bgm_playlist_remove, onRemoveSelected,
+                        add(BgmSelectionAction("移出曲库", R.drawable.ic_menu_tabler_playlist_x, onRemoveSelected,
                             enabled = selection > 0, danger = true))
                     }
-                }, enabled = !busy, modifier = Modifier.padding(bottom = when {
-                    listening -> 0.dp
-                    state.previewKey != null -> BgmPreviewBottomSpace
-                    else -> 8.dp
-                }))
+                }, enabled = !busy, modifier = Modifier.padding(
+                    bottom = if (listening || state.previewKey != null) 0.dp else 8.dp
+                ))
         }
     }
 }
@@ -322,7 +325,7 @@ internal fun Modifier.bgmListSurface(first: Boolean = false, last: Boolean = fal
         topEnd = if (first) corner else 0.dp,
         bottomStart = if (last) corner else 0.dp,
         bottomEnd = if (last) corner else 0.dp,
-    )).background(ngDrawerContentCardColor())
+    )).background(ngContentCardColor())
 }
 
 @Composable
@@ -330,13 +333,14 @@ internal fun BgmPlaylistRow(playlist: MusicPlaylist, onClick: () -> Unit, last: 
     enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null) {
     val listening = LocalBgmListeningMode.current
     Column(Modifier.bgmListSurface(last = last)) {
-        Row(Modifier.fillMaxWidth().height(if (listening) 60.dp else 64.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Row(Modifier.fillMaxWidth().heightIn(min = if (listening) 60.dp else 64.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             BgmCover(playlist.coverUrl, Modifier.size(if (listening) 40.dp else 44.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(playlist.title, color = Color(NgTheme.colors.onSurface), fontSize = 15.sp,
-                    lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(playlist.title, color = Color(NgTheme.colors.onSurface), style = NgContentTypography.compactListName,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${playlist.trackCount} 首", color = Color(NgTheme.colors.onSurfaceVariant),
                     fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
             }
@@ -370,8 +374,9 @@ internal fun BgmTrackRow(track: MusicTrack, checked: Boolean, onToggle: () -> Un
                     }
                 } else Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(track.title, color = Color(if (previewing) NgTheme.colors.primary else NgTheme.colors.onSurface), fontSize = 15.sp,
-                        lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, color = Color(if (previewing) NgTheme.colors.primary else NgTheme.colors.onSurface),
+                        style = NgContentTypography.compactListName,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(track.artist.ifBlank { if (track.platform == MusicPlatform.LOCAL) "本地音频" else track.platform.bgmTitle() } +
                         if (compactMetadata && track.durationMs > 0) " · ${track.durationMs / 60000}:${(track.durationMs / 1000 % 60).toString().padStart(2, '0')}" else "",
                         color = Color(NgTheme.colors.onSurfaceVariant), fontSize = 12.sp,
@@ -408,14 +413,10 @@ internal fun BgmQueueContent(settings: BgmSettings, onBack: () -> Unit,
         NgFloatingTitleToolbar("当前列表", onBack, trailingContent = {
             BgmLocalActions(buildList {
                 BgmRepeatMode.entries.forEach { mode ->
-                    val icon = when (mode) {
-                        BgmRepeatMode.LIST -> R.drawable.ic_play_mode_list_loop
-                        BgmRepeatMode.ONE -> R.drawable.ic_play_mode_single_loop
-                        BgmRepeatMode.SHUFFLE -> R.drawable.ic_play_mode_random
-                    }
+                    val icon = modeMenuIcon(mode)
                     add(BgmLocalAction(mode.label, icon, { onMode(mode) }, checked = mode == settings.repeatMode))
                 }
-                if (settings.queue.isNotEmpty()) add(BgmLocalAction("清空列表", R.drawable.ic_bgm_playlist_remove,
+                if (settings.queue.isNotEmpty()) add(BgmLocalAction("清空列表", R.drawable.ic_menu_tabler_playlist_x,
                     onClear, danger = true, divider = true))
             }, toolbar = true)
         })
@@ -427,9 +428,9 @@ internal fun BgmQueueContent(settings: BgmSettings, onBack: () -> Unit,
                     summary = listOf(track.artist, track.platform.bgmTitle()).filter(String::isNotBlank).joinToString(" · "),
                     selected = settings.currentTrack?.key == track.key, onClick = { onSelect(track.key) },
                     trailingContent = { BgmLocalActions(buildList {
-                        if (index > 0) add(BgmLocalAction("上移", R.drawable.ic_arrow_drop_up, { onMove(track.key, index - 1) }))
-                        if (index < settings.queue.lastIndex) add(BgmLocalAction("下移", R.drawable.ic_arrow_drop_down, { onMove(track.key, index + 1) }))
-                        add(BgmLocalAction("移出当前列表", R.drawable.ic_bgm_playlist_remove, { onRemove(track.key) }, danger = true))
+                        if (index > 0) add(BgmLocalAction("上移", R.drawable.ic_menu_tabler_arrow_up, { onMove(track.key, index - 1) }))
+                        if (index < settings.queue.lastIndex) add(BgmLocalAction("下移", R.drawable.ic_menu_tabler_arrow_down, { onMove(track.key, index + 1) }))
+                        add(BgmLocalAction("移出当前列表", R.drawable.ic_menu_tabler_playlist_x, { onRemove(track.key) }, danger = true))
                     }) }) { BgmCover(track.coverUrl, Modifier.size(42.dp)) }
             }
         }
@@ -439,12 +440,15 @@ internal fun BgmQueueContent(settings: BgmSettings, onBack: () -> Unit,
 @Composable
 internal fun BgmConfirmDialog(title: String, message: String, confirmText: String,
     onConfirm: () -> Unit, onDismiss: () -> Unit, cancelText: String? = "取消") {
-    NgPaneDialog(onDismissRequest = onDismiss) {
-        NgDialog(title, actions = {
-            if (cancelText != null) NgDialogTextActionButton(cancelText, onDismiss, secondary = true)
-            NgDialogTextActionButton(confirmText, onConfirm)
-        }) {
-            BgmText(message, Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), maxLines = Int.MAX_VALUE)
-        }
+    NgActionDialogWindow(onDismiss = onDismiss) {
+        NgMessageContent(
+            title = title,
+            message = message,
+            confirmText = confirmText,
+            onConfirm = onConfirm,
+            cancelText = cancelText,
+            onCancel = onDismiss,
+            centered = !message.contains('\n'),
+        )
     }
 }

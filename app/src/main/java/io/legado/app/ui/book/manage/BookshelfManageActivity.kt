@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.lifecycleScope
 import io.legado.app.R
-import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
@@ -28,6 +27,7 @@ import io.legado.app.model.CacheBook
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.remote.WebDavBookLocation
 import io.legado.app.ui.book.import.remote.RemoteBookActivity
+import io.legado.app.ui.design.components.compose.NgActionMenuHostBinding
 import io.legado.app.utils.longSnackbar
 import androidx.lifecycle.Lifecycle
 import io.legado.app.model.localBook.canExtractOriginalCover
@@ -63,11 +63,11 @@ import kotlin.math.max
 
 /** 书架管理。页面宿主、列表、选择与拖排均使用 Compose。 */
 class BookshelfManageActivity :
-    VMBaseActivity<ComposeActivityBinding, BookshelfManageViewModel>(),
+    VMBaseActivity<NgActionMenuHostBinding, BookshelfManageViewModel>(),
     SourcePickerDialog.Callback,
     ExportSettingsDialog.Callback {
 
-    override val binding by viewBinding(ComposeActivityBinding::inflate)
+    override val binding by viewBinding(NgActionMenuHostBinding::inflate)
     override val viewModel by viewModels<BookshelfManageViewModel>()
     override val bindNgToolbarMenu: Boolean = false
 
@@ -128,7 +128,7 @@ class BookshelfManageActivity :
 
     override fun observeLiveBus() {
         observeEvent<WebDavBookLocation>(EventBus.WEBDAV_EXPORT_READY) { location ->
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) binding.root.longSnackbar(
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) binding.composeView.longSnackbar(
                 getString(R.string.export_upload_success), getString(R.string.webdav_view_cloud)) {
                 RemoteBookActivity.open(this, location)
             }
@@ -166,7 +166,7 @@ class BookshelfManageActivity :
         binding.composeView.setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed,
         )
-        binding.composeView.setContent {
+        binding.setContent {
             NgAppTheme {
                 BookshelfManageScreen(
                     query = topBarQuery,
@@ -340,13 +340,11 @@ class BookshelfManageActivity :
         val allSelected = selectedBooks()
         val selected = allSelected.filter { action.isApplicable(it, it.bookUrl in clearableBookUrls) }
         if (selected.isEmpty()) return
-        if (selected.size < allSelected.size) {
+        if (action != BookshelfManageDockAction.CACHE && selected.size < allSelected.size) {
             toastOnUi(getString(R.string.book_action_eligible_selection, selected.size, allSelected.size - selected.size))
         }
         when (action) {
-            BookshelfManageDockAction.CACHE -> selected.forEach { book ->
-                cacheBook(book, 0, book.lastChapterIndex)
-            }
+            BookshelfManageDockAction.CACHE -> CacheBook.startBatch(this, allSelected)
 
             BookshelfManageDockAction.UPDATE_COVER -> {
                 if (coverUpdateJob?.isActive == true) {
@@ -468,11 +466,6 @@ class BookshelfManageActivity :
             }
             isManualSort = true
         }
-    }
-
-    private fun cacheBook(book: Book, start: Int, end: Int) {
-        if (!book.menuCapabilities.download) return
-        CacheBook.start(this, book, start, end)
     }
 
     private fun showExportSettings(books: List<Book>) {

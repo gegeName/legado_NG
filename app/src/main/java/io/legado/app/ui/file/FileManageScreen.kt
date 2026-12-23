@@ -1,7 +1,6 @@
 package io.legado.app.ui.file
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,12 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,18 +39,21 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.constant.AppConst
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFileEntryIcon
 import io.legado.app.ui.design.components.compose.NgFileEntryIconKind
 import io.legado.app.ui.design.components.compose.NgFloatingSearchToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingTitleToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarActionButton
+import io.legado.app.ui.design.components.compose.NgListPanel
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.ConvertUtils
 import java.util.Locale
@@ -170,12 +170,7 @@ private fun FileManagePanel(
     onDelete: (FileManageEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = colorResource(R.color.ng_surface_card),
-        shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-        shadowElevation = NgTheme.effects.cardElevationDp.dp,
-    ) {
+    NgListPanel(modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxSize()) {
             FileManagePathRow(
                 pathSegments = pathSegments,
@@ -337,26 +332,29 @@ private fun FileManageUtilityRow(
                     NgExpandableActionMenuItem(
                         itemId = FILE_MANAGE_SORT_NAME,
                         titleRes = R.string.sort_by_name,
-                        iconRes = R.drawable.ic_baseline_sort_24,
+                        iconRes = R.drawable.ic_menu_tabler_sort_ascending_letters,
+                        reserveIndicatorSpace = true,
                         checked = sortMode == FILE_MANAGE_SORT_NAME,
                     ),
                     NgExpandableActionMenuItem(
                         itemId = FILE_MANAGE_SORT_SIZE,
                         titleRes = R.string.sort_by_size,
-                        iconRes = R.drawable.ic_storage_black_24dp,
+                        iconRes = R.drawable.ic_menu_tabler_database,
+                        reserveIndicatorSpace = true,
                         checked = sortMode == FILE_MANAGE_SORT_SIZE,
                     ),
                     NgExpandableActionMenuItem(
                         itemId = FILE_MANAGE_SORT_TIME,
                         titleRes = R.string.sort_by_time,
-                        iconRes = R.drawable.ic_history,
+                        iconRes = R.drawable.ic_menu_tabler_clock,
+                        reserveIndicatorSpace = true,
                         checked = sortMode == FILE_MANAGE_SORT_TIME,
                     ),
                 ),
-                width = 152.dp,
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                 rowMinHeight = 40.dp,
                 menuContainerColor = colorResource(R.color.ng_surface_card),
-                offset = DpOffset(x = (-88).dp, y = 0.dp),
+                variant = NgExpandableActionMenuVariant.END_ANCHORED_DROPDOWN,
                 onItemClick = { item ->
                     expanded = false
                     onSortChange(item.itemId)
@@ -434,6 +432,7 @@ private fun FileManageRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
+            if (!rememberNgMenuOpened(menuExpanded)) return@Box
             NgExpandableActionMenu(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
@@ -445,10 +444,10 @@ private fun FileManageRow(
                         danger = true,
                     ),
                 ),
-                width = 132.dp,
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                 rowMinHeight = 40.dp,
                 menuContainerColor = colorResource(R.color.ng_surface_card),
-                offset = DpOffset(x = (-96).dp, y = 0.dp),
+                variant = NgExpandableActionMenuVariant.END_ANCHORED_DROPDOWN,
                 onItemClick = {
                     menuExpanded = false
                     onDelete()

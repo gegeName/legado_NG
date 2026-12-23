@@ -15,9 +15,11 @@ import io.legado.app.data.entities.RssSource
 import io.legado.app.ui.association.ImportRssSourceDialog
 import io.legado.app.ui.book.manage.BookSourceExportSheet
 import io.legado.app.ui.book.manage.BookSourceUploadDialog
+import io.legado.app.ui.design.components.compose.NgActionMenuHostBinding
+import io.legado.app.ui.design.components.compose.NgConfirmationDialog
+import io.legado.app.ui.design.components.compose.ngDeleteMessage
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.qrcode.QrCodeResult
-import io.legado.app.ui.rss.RssComposeBinding
 import io.legado.app.ui.rss.source.edit.RssSourceEditActivity
 import io.legado.app.utils.ACache
 import io.legado.app.utils.CreateFileContract
@@ -49,9 +51,9 @@ private sealed interface SourceDeleteRequest {
 
 /** 订阅源管理。选择、筛选、拖排、导入导出和批量动作均保留，UI 使用 Compose。 */
 class RssSourceActivity :
-    VMBaseActivity<RssComposeBinding, RssSourceViewModel>() {
+    VMBaseActivity<NgActionMenuHostBinding, RssSourceViewModel>() {
 
-    override val binding by viewBinding(RssComposeBinding::inflate)
+    override val binding by viewBinding(NgActionMenuHostBinding::inflate)
     override val viewModel by viewModels<RssSourceViewModel>()
 
     private val importRecordKey = "rssSourceRecordKey"
@@ -81,7 +83,7 @@ class RssSourceActivity :
     }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
-        binding.root.setContent {
+        binding.setContent {
             NgAppTheme {
                 RssSourceManageScreen(
                     sources = sources,
@@ -101,7 +103,7 @@ class RssSourceActivity :
                         placeholder = if (request == SourceInputRequest.IMPORT_ONLINE) {
                             getString(R.string.rss_source_import_url_hint)
                         } else {
-                            title
+                            getString(R.string.group_name)
                         },
                         suggestions = if (request == SourceInputRequest.IMPORT_ONLINE) {
                             importHistory()
@@ -113,17 +115,13 @@ class RssSourceActivity :
                     )
                 }
                 deleteRequest?.let { request ->
-                    val message = when (request) {
-                        is SourceDeleteRequest.One -> {
-                            "${getString(R.string.sure_del)}\n${request.source.sourceName}"
-                        }
-                        is SourceDeleteRequest.Selection -> {
-                            "${getString(R.string.sure_del)}\n${request.sources.size}"
-                        }
-                    }
-                    RssSourceConfirmDialog(
-                        title = getString(R.string.draw),
-                        message = message,
+                    NgConfirmationDialog(
+                        title = getString(R.string.ng_delete_rss_source),
+                        message = when (request) {
+                            is SourceDeleteRequest.One -> ngDeleteMessage(request.source.sourceName)
+                            is SourceDeleteRequest.Selection -> getString(R.string.ng_delete_rss_sources, request.sources.size)
+                        },
+                        confirmText = getString(R.string.delete),
                         onDismiss = { deleteRequest = null },
                         onConfirm = {
                             when (request) {
@@ -146,7 +144,8 @@ class RssSourceActivity :
     }
 
     private fun handleAction(action: RssSourceManageAction) {
-        val selection = selectedSources()
+        // 仅批量操作需要把 URL 还原为按当前顺序排列的对象，单选和滑选不扫描整表。
+        val selection by lazy(LazyThreadSafetyMode.NONE) { selectedSources() }
         when (action) {
             RssSourceManageAction.Back -> finish()
             RssSourceManageAction.Add -> startActivity<RssSourceEditActivity>()

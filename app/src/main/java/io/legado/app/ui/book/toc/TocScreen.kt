@@ -73,9 +73,11 @@ import io.legado.app.help.book.isVideo
 import io.legado.app.help.config.NgThemeModeStore
 import io.legado.app.ui.book.read.CatalogVipIcon
 import io.legado.app.ui.design.components.compose.NgBookCover
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingSearchToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingTabBar
 import io.legado.app.ui.design.components.compose.NgFloatingTabBarVariant
@@ -211,7 +213,7 @@ internal fun TocScreen(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
                 role = NgMaterialRole.CONTENT,
                 cornerRadius = NgTheme.shapes.mediumDp.dp,
-                style = NgGlassDefaults.neutralStyle(),
+                style = NgGlassDefaults.listPanelStyle(),
             ) {
                 state.book?.let { book -> TocBookIdentity(book = book, compact = compact) }
                 NgFloatingTabBar(
@@ -329,9 +331,7 @@ private fun TocBookIdentity(book: Book, compact: Boolean) {
                 text = if (book.author.isBlank()) book.name else "${book.name} · ${book.author}",
                 modifier = Modifier.weight(1f),
                 color = Color(NgTheme.colors.onSurface),
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = NgContentTypography.compactCardName,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -342,9 +342,7 @@ private fun TocBookIdentity(book: Book, compact: Boolean) {
             Text(
                 text = book.name,
                 color = Color(NgTheme.colors.onSurface),
-                fontSize = 16.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = NgContentTypography.headerName,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -448,6 +446,7 @@ private fun TocMoreMenu(
             variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
             menuContainerColor = colorResource(R.color.ng_surface_card),
             properties = PopupProperties(focusable = true, clippingEnabled = false),
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
             onItemClick = { item ->
                 menuState.close()
                 TocMenuAction.fromItemId(item.itemId)?.let {
@@ -461,15 +460,15 @@ private fun TocMoreMenu(
 @Composable
 private fun tocMenuItems(state: TocUiState): List<NgExpandableActionMenuItem> = buildList {
     if (state.selectedTab == TOC_TAB_BOOKMARKS) {
-        add(TocMenuAction.ExportBookmark.item(R.string.export, R.drawable.ic_export))
-        add(TocMenuAction.ExportMarkdown.item(R.string.export_md, R.drawable.ic_code))
+        add(TocMenuAction.ExportBookmark.item(R.string.export, R.drawable.ic_menu_tabler_file_export))
+        add(TocMenuAction.ExportMarkdown.item(R.string.export_md, R.drawable.ic_menu_tabler_markdown))
     } else {
         if (state.isLocalTxt) {
-            add(TocMenuAction.TocRegex.item(R.string.txt_toc_rule, R.drawable.ic_code))
+            add(TocMenuAction.TocRegex.item(R.string.book_toc_rule, R.drawable.ic_menu_tabler_list_details))
             add(
                 TocMenuAction.SplitLongChapter.item(
                     R.string.split_long_chapter,
-                    R.drawable.ic_chapter_list,
+                    R.drawable.ic_menu_tabler_scissors,
                     checked = state.splitLongChapter,
                 ),
             )
@@ -477,7 +476,7 @@ private fun tocMenuItems(state: TocUiState): List<NgExpandableActionMenuItem> = 
         add(
             TocMenuAction.ReverseToc.item(
                 R.string.reverse_toc,
-                R.drawable.ic_catalog_sort_descending,
+                R.drawable.ic_menu_tabler_arrows_up_down,
                 checked = state.reverseToc,
                 dividerBefore = isNotEmpty(),
                 enabled = state.book != null && !state.reversing,
@@ -486,23 +485,23 @@ private fun tocMenuItems(state: TocUiState): List<NgExpandableActionMenuItem> = 
         add(
             TocMenuAction.UseReplace.item(
                 R.string.use_replace,
-                R.drawable.ic_find_replace,
+                R.drawable.ic_menu_tabler_replace,
                 checked = state.useReplace,
             ),
         )
         add(
             TocMenuAction.LoadWordCount.item(
                 R.string.load_word_count,
-                R.drawable.ic_cfg_about,
+                R.drawable.ic_menu_tabler_text_size,
                 checked = state.loadWordCount,
             ),
         )
     }
-    add(TocMenuAction.Log.item(R.string.log, R.drawable.ic_history, dividerBefore = true))
+    add(TocMenuAction.Log.item(R.string.log, R.drawable.ic_menu_tabler_file_text, dividerBefore = true))
     add(
         TocMenuAction.NetworkLog.item(
             R.string.network_request_log,
-            R.drawable.ic_network_check,
+            R.drawable.ic_menu_tabler_activity,
         ),
     )
 }
@@ -510,14 +509,15 @@ private fun tocMenuItems(state: TocUiState): List<NgExpandableActionMenuItem> = 
 private fun TocMenuAction.item(
     titleRes: Int,
     iconRes: Int,
-    checked: Boolean = false,
+    checked: Boolean? = null,
     dividerBefore: Boolean = false,
     enabled: Boolean = true,
 ): NgExpandableActionMenuItem = NgExpandableActionMenuItem(
     itemId = itemId,
     titleRes = titleRes,
     iconRes = iconRes,
-    checked = checked,
+    checked = checked == true,
+    reserveIndicatorSpace = checked != null,
     dividerBefore = dividerBefore,
     enabled = enabled,
 )
@@ -800,7 +800,7 @@ private fun TocBookmarkRow(
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(NgTheme.shapes.mediumDp.dp))
-            .background(colorResource(R.color.ng_surface_card))
+            .background(colorResource(R.color.ng_content_card_surface))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -808,9 +808,7 @@ private fun TocBookmarkRow(
         Text(
             text = bookmark.chapterName,
             color = colorResource(R.color.primaryText),
-            fontSize = 15.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = NgContentTypography.compactCardName,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

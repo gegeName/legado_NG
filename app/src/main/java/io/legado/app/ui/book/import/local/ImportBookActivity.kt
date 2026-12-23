@@ -15,16 +15,16 @@ import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.lifecycleScope
 import io.legado.app.R
-import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
 import io.legado.app.help.config.AppConfig
-import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.model.localBook.LocalBook
+import io.legado.app.ui.design.components.compose.NgActionMenuHostBinding
+import io.legado.app.ui.design.components.compose.showNgMessageDialog
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.utils.AlphanumComparator
 import io.legado.app.utils.ArchiveUtils
@@ -48,9 +48,9 @@ import kotlin.coroutines.resume
 
 /** 方案 2：单一亮白目录面板的本地书籍导入页。 */
 class ImportBookActivity :
-    VMBaseActivity<ComposeActivityBinding, ImportBookViewModel>() {
+    VMBaseActivity<NgActionMenuHostBinding, ImportBookViewModel>() {
 
-    override val binding by viewBinding(ComposeActivityBinding::inflate)
+    override val binding by viewBinding(NgActionMenuHostBinding::inflate)
     override val viewModel by viewModels<ImportBookViewModel>()
     override val bindNgToolbarMenu: Boolean = false
 
@@ -111,7 +111,7 @@ class ImportBookActivity :
         binding.composeView.setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed,
         )
-        binding.composeView.setContent {
+        binding.setContent {
             NgAppTheme {
                 val batch by viewModel.importBatch.collectAsState()
                 ImportBookScreen(
@@ -174,17 +174,19 @@ class ImportBookActivity :
             return@suspendCancellableCoroutine
         }
         val storageHelp = String(assets.open("storageHelp.md").readBytes())
-        alert(getString(R.string.select_book_folder), storageHelp) {
-            okButton { localBookTreeSelect.launch(null) }
-            cancelButton {
-                localBookTreeSelectListener = null
-                if (continuation.isActive) continuation.resume(false)
-            }
-            onCancelled {
-                localBookTreeSelectListener = null
-                if (continuation.isActive) continuation.resume(false)
-            }
+        val cancel: () -> Unit = {
+            localBookTreeSelectListener = null
+            if (continuation.isActive) continuation.resume(false)
         }
+        showNgMessageDialog(
+            title = getString(R.string.select_book_folder),
+            message = storageHelp,
+            centered = false,
+            onConfirm = { localBookTreeSelect.launch(null) },
+            cancelText = getString(android.R.string.cancel),
+            onCancel = cancel,
+            onOutside = cancel,
+        )
     }
 
     private fun initRootDoc(changedFolder: Boolean = false) {

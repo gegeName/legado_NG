@@ -73,9 +73,10 @@ import io.legado.app.ui.design.components.NgFilterChipGroupVariant
 import io.legado.app.ui.design.components.NgStatusTagStyle
 import io.legado.app.ui.design.components.NgStatusTagVariant
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgCheckbox
+import io.legado.app.ui.design.components.compose.NgCheckboxVariant
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckboxVariant
 import io.legado.app.ui.design.components.compose.NgFilterChipGroup
 import io.legado.app.ui.design.components.compose.NgFilterChipItem
 import io.legado.app.ui.design.components.compose.NgFlatActionRail
@@ -779,11 +780,11 @@ private fun BookSourceImportRow(
                 .padding(start = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NgFileSelectionCheckbox(
+            NgCheckbox(
                 checked = selected && selectable,
                 onCheckedChange = { onToggle() },
                 enabled = selectable,
-                variant = NgFileSelectionCheckboxVariant.COMPACT,
+                variant = NgCheckboxVariant.COMPACT,
             )
             Row(
                 modifier = Modifier
@@ -796,9 +797,7 @@ private fun BookSourceImportRow(
                     text = source.bookSourceName,
                     modifier = Modifier.weight(1f, fill = false),
                     color = Color(NgTheme.colors.onSurface),
-                    fontSize = 15.sp,
-                    lineHeight = 19.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = NgContentTypography.compactListName,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -806,6 +805,7 @@ private fun BookSourceImportRow(
                     NgStatusTag(
                         text = stringResource(R.string.book_source_import_state_invalid),
                         variant = NgStatusTagVariant.ERROR,
+                        highContrastTextAtNight = true,
                         style = NgStatusTagStyle.INLINE,
                     )
                 }
@@ -813,6 +813,7 @@ private fun BookSourceImportRow(
             NgStatusTag(
                 text = stringResource(state.labelRes),
                 variant = state.variant,
+                highContrastTextAtNight = state == BookSourceImportState.NEW,
                 style = NgStatusTagStyle.INLINE,
             )
             TextButton(
@@ -960,7 +961,7 @@ private fun ColumnScope.BookSourceImportSettingsContent(
 ) {
     NgLongDrawerHeader(
         title = stringResource(R.string.book_source_import_settings),
-        navigationIconRes = R.drawable.ic_arrow_back,
+        navigationIconRes = R.drawable.ic_chevron_left_search,
         navigationContentDescription = stringResource(R.string.back),
         onNavigationClick = onBack,
         centerTitle = true,
@@ -1100,7 +1101,7 @@ private fun ColumnScope.BookSourceImportGroupContent(
     }
     NgLongDrawerHeader(
         title = stringResource(R.string.diy_source_group),
-        navigationIconRes = R.drawable.ic_arrow_back,
+        navigationIconRes = R.drawable.ic_chevron_left_search,
         navigationContentDescription = stringResource(R.string.back),
         onNavigationClick = onBack,
         centerTitle = true,

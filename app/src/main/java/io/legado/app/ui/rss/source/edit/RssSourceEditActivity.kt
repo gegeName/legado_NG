@@ -23,13 +23,14 @@ import io.legado.app.help.config.LocalConfig
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.about.NetworkLogDialog
 import io.legado.app.ui.code.CodeEditActivity
+import io.legado.app.ui.design.components.compose.NgActionMenuHostBinding
+import io.legado.app.ui.design.components.compose.NgDiscardChangesDialog
 import io.legado.app.ui.source.edit.SourceEditorField
 import io.legado.app.ui.source.edit.SourceEditorHost
 import io.legado.app.ui.source.edit.SourceEditorRequest
 import io.legado.app.ui.source.edit.SourceEditorWindow
 import io.legado.app.ui.login.SourceLoginActivity
 import io.legado.app.ui.qrcode.QrCodeResult
-import io.legado.app.ui.rss.RssComposeBinding
 import io.legado.app.ui.rss.source.debug.RssSourceDebugActivity
 import io.legado.app.ui.source.edit.SourceEditCodeHighlighter
 import io.legado.app.ui.source.edit.hasSameEditorConfiguration
@@ -60,10 +61,10 @@ import kotlinx.coroutines.withContext
 
 /** 订阅源规则编辑器。动态规则字段与工具入口完整保留，可见表单使用 Compose。 */
 class RssSourceEditActivity :
-    VMBaseActivity<RssComposeBinding, RssSourceEditViewModel>(imageBg = false),
+    VMBaseActivity<NgActionMenuHostBinding, RssSourceEditViewModel>(imageBg = false),
     VariableDialog.Callback {
 
-    override val binding by viewBinding(RssComposeBinding::inflate)
+    override val binding by viewBinding(NgActionMenuHostBinding::inflate)
     override val viewModel by viewModels<RssSourceEditViewModel>()
 
     private val editor get() = viewModel.editor
@@ -97,7 +98,7 @@ class RssSourceEditActivity :
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         observeKeyboardAssists()
-        binding.root.setContent {
+        binding.setContent {
             SourceEditorHost {
                 RssSourceEditScreen(
                     source = source,
@@ -113,9 +114,9 @@ class RssSourceEditActivity :
                     onAction = ::handleAction
                 )
                 if (editor.pendingExit) {
-                    RssSourceExitDialog(
+                    NgDiscardChangesDialog(
                         onDismiss = { editor.pendingExit = false },
-                        onDiscard = {
+                        onConfirm = {
                             editor.pendingExit = false
                             forceFinish = true
                             finish()

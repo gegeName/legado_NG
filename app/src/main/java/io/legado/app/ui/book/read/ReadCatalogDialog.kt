@@ -111,14 +111,20 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.CatalogOutlineEntry
 import io.legado.app.data.entities.Bookmark
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ContentProcessor
+import io.legado.app.help.book.cachedMangaChapterFiles
+import io.legado.app.help.book.isLocalTxt
+import io.legado.app.help.book.isOnlineManga
 import io.legado.app.help.config.AppConfig
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.book.bookmark.AllBookmarkFilter
 import io.legado.app.ui.book.bookmark.BookmarkNoteFilter
 import io.legado.app.ui.book.bookmark.buildAllBookmarkCollection
 import io.legado.app.ui.book.toc.TocViewModel
+import io.legado.app.ui.book.toc.rule.TxtTocRuleResult
 import io.legado.app.ui.design.components.compose.LocalNgPaneBounds
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
 import io.legado.app.ui.design.components.compose.NgDrawerThemeProvider
 import io.legado.app.ui.design.components.compose.NgBookCover
@@ -135,6 +141,7 @@ import io.legado.app.utils.observeEvent
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -152,6 +159,7 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
     private var chapterCount by mutableStateOf(0)
     private var bookmarks by mutableStateOf<List<Bookmark>>(emptyList())
     private var cachedChapterFiles by mutableStateOf<Set<String>>(emptySet())
+    private var mangaCacheJob: Job? = null
     private var cacheRunning by mutableStateOf(false)
     private var loading by mutableStateOf(true)
     private var refreshing by mutableStateOf(false)
@@ -174,6 +182,8 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
     protected open fun useDirectChapterControls(): Boolean = false
 
     protected open fun showReadingChapterActions(): Boolean = false
+
+    protected open fun bookTocRuleAction(book: Book): (() -> Unit)? = null
 
     protected open fun showCacheState(): Boolean = false
 
@@ -283,6 +293,7 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
                     refreshing = refreshing,
                     reversed = reversed,
                     reversing = tocViewModel?.isReversing == true,
+                    onChooseTocRule = bookTocRuleAction(book),
                     onReverseToc = tocViewModel?.let { model ->
                         { if (!loading && !refreshing) model.reverseToc(catalogBook()) }
                     },
@@ -370,12 +381,14 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
         loadCatalogData(book)
         observeEvent<Pair<Book, BookChapter>>(EventBus.SAVE_CONTENT) { (eventBook, chapter) ->
             if (eventBook.bookUrl == book.bookUrl) {
-                cachedChapterFiles = cachedChapterFiles + chapter.getFileName()
+                if (book.isOnlineManga) refreshMangaCache(book, delayed = true)
+                else cachedChapterFiles = cachedChapterFiles + chapter.getFileName()
             }
         }
         observeEvent<String>(EventBus.UP_DOWNLOAD) { bookUrl ->
             if (bookUrl.isEmpty() || bookUrl == book.bookUrl) {
                 cacheRunning = isCacheRunning(book)
+                if (book.isOnlineManga) refreshMangaCache(book, delayed = true)
             }
         }
         viewLifecycleOwner.lifecycleScope.launch {
@@ -435,7 +448,19 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
             .onFailure { AppLog.put("显示阅读目录抽屉失败 tag:$tag", it) }
     }
 
+    private fun refreshMangaCache(book: Book, delayed: Boolean = false) {
+        mangaCacheJob?.cancel()
+        mangaCacheJob = viewLifecycleOwner.lifecycleScope.launch {
+            if (delayed) delay(200)
+            val names = withContext(Dispatchers.IO) { cachedMangaChapterFiles(book) }
+            if (catalogBook()?.bookUrl == book.bookUrl) cachedChapterFiles = names
+        }
+    }
+
     private fun loadCatalogData(book: Book, onLoaded: () -> Unit = {}) {
+        // 不用等待漫画图片扫描结束才显示目录。
+        val manga = book.isOnlineManga && showCacheState()
+        if (manga) refreshMangaCache(book)
         viewLifecycleOwner.lifecycleScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -449,7 +474,7 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
                         } else {
                             emptyList()
                         },
-                        if (showCacheState()) {
+                        if (showCacheState() && !manga) {
                             cachedChapterFileNames(book)
                         } else {
                             emptySet()
@@ -464,7 +489,7 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
                 chapterCount = totalCount
                 catalogOutline = outline
                 bookmarks = bookmarkItems
-                cachedChapterFiles = cacheFiles
+                if (!manga) cachedChapterFiles = cacheFiles
                 dataVersion++
             }.onFailure {
                 if (it is CancellationException) throw it
@@ -577,6 +602,20 @@ internal open class ReadCatalogDialog : CatalogDrawerDialog() {
     }
 
     private var bottomDialogRegistered = false
+    private val tocRuleActivity = registerForActivityResult(TxtTocRuleResult()) { selection ->
+        val book = catalogBook() ?: return@registerForActivityResult
+        val reader = activity as? ReadBookActivity ?: return@registerForActivityResult
+        if (selection != null && selection.matches(book)) {
+            book.tocUrl = selection.regex
+            reader.loadChapterList(book)
+            dismissAfterNavigation()
+        }
+    }
+
+    override fun bookTocRuleAction(book: Book): (() -> Unit)? {
+        if (!book.isLocalTxt) return null
+        return { tocRuleActivity.launch(book) }
+    }
 
     override fun refreshCatalog(book: Book, complete: (Boolean) -> Unit) {
         ViewModelProvider(requireActivity())[ReadBookViewModel::class.java]
@@ -703,6 +742,7 @@ private fun ReadCatalogPanel(
     reversed: Boolean,
     reversing: Boolean,
     onReverseToc: (() -> Unit)?,
+    onChooseTocRule: (() -> Unit)?,
     dataVersion: Int,
     isCatalogDataCurrent: (String, Int) -> Boolean,
     outline: List<CatalogOutlineEntry>?,
@@ -985,8 +1025,11 @@ private fun ReadCatalogPanel(
     val chapterToolsPanel: @Composable () -> Unit = {
         CatalogToolsPanel(query, stringResource(R.string.read_catalog_search_chapters), changeQuery,
             modifier = Modifier.padding(horizontal = 16.dp),
-            variant = if (persistentChapterSearch) CatalogToolsPanelVariant.MANGA_CAPSULE
-                else CatalogToolsPanelVariant.STANDARD) {
+            variant = when {
+                persistentChapterSearch -> CatalogToolsPanelVariant.MANGA_CAPSULE
+                visualStyle == CatalogDrawerVisualStyle.LISTENING -> CatalogToolsPanelVariant.LISTENING
+                else -> CatalogToolsPanelVariant.STANDARD
+            }) {
             if (visualStyle != CatalogDrawerVisualStyle.LISTENING &&
                 (!useDirectChapterControls || volumeIds.isNotEmpty())) {
                 FlowRow(Modifier.fillMaxWidth().padding(top = 7.dp),
@@ -1025,6 +1068,15 @@ private fun ReadCatalogPanel(
                             if (allVolumesCollapsed) R.drawable.ic_expand_more else R.drawable.ic_expand_less,
                             modifier = Modifier.weight(1f),
                             onClick = toggleAllVolumes)
+                    }
+                    if (onChooseTocRule != null) {
+                        CatalogToolAction(
+                            label = stringResource(R.string.book_toc_rule),
+                            icon = R.drawable.ic_code,
+                            busy = !chapterActionsEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onChooseTocRule,
+                        )
                     }
                 }
             }
@@ -1420,8 +1472,8 @@ private fun CompactCatalogBookHeader(book: Book, contentColor: Color, mutedColor
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(book.name, color = contentColor, fontSize = 16.sp,
-                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(book.name, color = contentColor, style = NgContentTypography.listName,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (book.author.isNotBlank()) {
                 Spacer(Modifier.height(5.dp))
                 Text(book.author, color = mutedColor, fontSize = 12.sp,
@@ -1645,7 +1697,7 @@ private fun CatalogBookmarkSummaryRow(
         if (showAutoExpand) {
             Spacer(Modifier.width(8.dp))
             CatalogToolSwitch(stringResource(R.string.bookmark_auto_expand_notes), autoExpandNotes,
-                compact = true, indicatorShape = CircleShape, onCheckedChange = onAutoExpandNotesChanged)
+                compact = true, onCheckedChange = onAutoExpandNotesChanged)
         }
     }
 }
@@ -2022,8 +2074,7 @@ internal fun NgCatalogChapterRow(
                     Text(
                         text = wordCount,
                         color = if (current) currentChapterColor else mutedColor.copy(alpha = 0.82f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
+                        style = NgContentTypography.smallSummary,
                         maxLines = 1,
                     )
                 }
@@ -2106,8 +2157,8 @@ internal fun DenseCatalogChapterRow(
                 } else {
                     if (wordCount != null) {
                         Spacer(Modifier.width(8.dp))
-                        Text(wordCount, color = mutedColor, fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(wordCount, color = mutedColor, style = NgContentTypography.smallSummary,
+                            maxLines = 1)
                     }
                     if (showCacheState && !cached && !chapter.isVolume) {
                         Spacer(Modifier.width(6.dp))
@@ -2447,8 +2498,7 @@ internal fun NgCatalogBookmarkCard(
             text = bookmark.chapterName,
             modifier = Modifier.fillMaxWidth(),
             color = contentColor,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
+            style = NgContentTypography.compactCardName,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -2512,7 +2562,7 @@ internal fun NgCatalogBookmarkCard(
                         text = stringResource(R.string.bookmark_note),
                         color = Color(NgTheme.colors.secondary),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                     )
                     Spacer(Modifier.weight(1f))
                     Icon(
@@ -2577,7 +2627,7 @@ private fun catalogListBackgroundColor(mutedColor: Color): Color = when {
 }
 
 @Composable
-private fun catalogCardColor(): Color = if (NgTheme.snapshot.isDark) {
+internal fun catalogCardColor(): Color = if (NgTheme.snapshot.isDark) {
     Color(NgTheme.colors.cardContainer).copy(alpha = 1f)
 } else {
     Color.White

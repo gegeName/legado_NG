@@ -43,7 +43,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import io.legado.app.R
 import io.legado.app.constant.EventBus
 import io.legado.app.help.config.*
@@ -51,8 +50,8 @@ import io.legado.app.model.ParagraphCommentIconRenderer
 import io.legado.app.ui.book.read.readFloatingGlassStyle
 import io.legado.app.ui.code.CodeEditActivity
 import io.legado.app.ui.config.NgThemeSheetActionButton
-import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.compose.*
+import io.legado.app.ui.design.components.compose.NgConfirmationDialog
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.SelectFileContract
 import io.legado.app.utils.getClipText
@@ -196,11 +195,11 @@ internal fun ReadParagraphCommentIconSettings(onBack: () -> Unit) {
                     Box {
                         ParagraphIconHeaderButton(R.drawable.ic_more_vert, stringResource(R.string.more)) { menu = true }
                         NgExpandableActionMenu(menu, { menu = false }, listOf(
-                            NgExpandableActionMenuItem(1, R.string.paragraph_icon_new, R.drawable.ic_add, enabled = !busy),
-                            NgExpandableActionMenuItem(2, R.string.paragraph_icon_local, R.drawable.ic_folder_open, enabled = !busy),
-                            NgExpandableActionMenuItem(3, R.string.paragraph_icon_network, R.drawable.ic_web_outline, enabled = !busy),
-                            NgExpandableActionMenuItem(4, R.string.paragraph_icon_clipboard, R.drawable.ic_paste, enabled = !busy),
-                            NgExpandableActionMenuItem(5, R.string.restore_default, R.drawable.ic_restore, dividerBefore = true, enabled = !busy),
+                            NgExpandableActionMenuItem(1, R.string.paragraph_icon_new, R.drawable.ic_menu_tabler_plus, enabled = !busy),
+                            NgExpandableActionMenuItem(2, R.string.paragraph_icon_local, R.drawable.ic_menu_tabler_folder_open, enabled = !busy),
+                            NgExpandableActionMenuItem(3, R.string.paragraph_icon_network, R.drawable.ic_menu_tabler_cloud_download, enabled = !busy),
+                            NgExpandableActionMenuItem(4, R.string.paragraph_icon_clipboard, R.drawable.ic_menu_tabler_clipboard, enabled = !busy),
+                            NgExpandableActionMenuItem(5, R.string.restore_default, R.drawable.ic_menu_tabler_restore, dividerBefore = true, enabled = !busy),
                         ), onItemClick = { item ->
                             menu = false
                             when (item.itemId) {
@@ -218,6 +217,7 @@ internal fun ReadParagraphCommentIconSettings(onBack: () -> Unit) {
                                 5 -> restore = true
                             }
                         }, menuContainerColor = ngDrawerContentCardColor(),
+                            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                             variant = NgExpandableActionMenuVariant.END_ANCHORED_DROPDOWN)
                     }
                 })
@@ -266,51 +266,65 @@ internal fun ReadParagraphCommentIconSettings(onBack: () -> Unit) {
                 if (!new && busy) importJob?.cancel()
                 inputMode = null
             }
-            Dialog(onDismissRequest = dismissInput) {
-                val hint = stringResource(if (new) R.string.paragraph_icon_name else R.string.paragraph_icon_url)
-                NgDialog(stringResource(if (new) R.string.paragraph_icon_new else R.string.paragraph_icon_network),
-                    variant = NgDialogVariant.FORM_EDITOR, titleFontSize = 18.sp, titleLineHeight = 24.sp,
-                    titleFontWeight = FontWeight.Medium, actions = {
-                        NgDialogTextActionButton(stringResource(R.string.cancel), dismissInput, secondary = true)
-                        val action = when {
-                            new -> R.string.confirm
-                            busy -> R.string.paragraph_icon_importing
-                            else -> R.string.paragraph_icon_import_action
-                        }
-                        NgDialogTextActionButton(stringResource(action), {
-                            if (new) {
-                                inputMode = null
-                                edit(null)
-                            } else {
-                                inputError = null
-                                val address = input
-                                startImport({ ParagraphCommentBubbleImport.download(address) }, fromUrlDialog = true)
-                            }
-                        }, enabled = !busy && input.isNotBlank())
-                    }) {
-                    NgFormField(hint, input, { input = it; inputError = null },
-                        placeholder = hint, enabled = !busy, isError = inputError != null, supportingText = inputError,
-                        keyboardOptions = if (new) KeyboardOptions.Default else KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        variant = NgFormFieldVariant.DIALOG_UNDERLINE, autoFocus = true)
+            NgActionDialogWindow(dismissInput) {
+                val action = when {
+                    new -> R.string.confirm
+                    busy -> R.string.paragraph_icon_importing
+                    else -> R.string.paragraph_icon_import_action
                 }
+                NgInputDialogContent(
+                    title = stringResource(if (new) R.string.paragraph_icon_new else R.string.paragraph_icon_network),
+                    value = input,
+                    onValueChange = { input = it; inputError = null },
+                    placeholder = stringResource(if (new) R.string.paragraph_icon_name else R.string.paragraph_icon_url),
+                    fieldEnabled = !busy,
+                    isError = inputError != null,
+                    supportingText = inputError,
+                    keyboardOptions = if (new) KeyboardOptions.Default else KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    autoFocus = true,
+                    style = readFloatingGlassStyle(),
+                    confirmText = stringResource(action),
+                    confirmEnabled = !busy && input.isNotBlank(),
+                    onCancel = dismissInput,
+                    onConfirm = {
+                        if (new) {
+                            inputMode = null
+                            edit(null)
+                        } else {
+                            inputError = null
+                            val address = input
+                            startImport({ ParagraphCommentBubbleImport.download(address) }, fromUrlDialog = true)
+                        }
+                    },
+                )
             }
         }
         val target = library.bubbles.find { it.id == deleteId }
-        if (target != null) Dialog(onDismissRequest = { deleteId = null }) {
-            NgDialog(stringResource(R.string.delete), variant = NgDialogVariant.SIMPLE_CONFIRMATION, actions = {
-                NgDialogTextActionButton(stringResource(R.string.cancel), { deleteId = null }, secondary = true, modifier = Modifier.weight(1f))
-                NgDialogTextActionButton(stringResource(R.string.delete), {
-                    update(library.remove(target.id)); deleteId = null
-                }, danger = true, modifier = Modifier.weight(1f))
-            }) { Text(stringResource(R.string.paragraph_icon_delete_confirm, target.name), color = Color(NgTheme.colors.onSurface), fontSize = 14.sp) }
+        if (target != null) {
+            NgConfirmationDialog(
+                title = stringResource(R.string.ng_delete_bubble),
+                message = stringResource(R.string.paragraph_icon_delete_confirm, target.name),
+                confirmText = stringResource(R.string.delete),
+                style = readFloatingGlassStyle(),
+                onDismiss = { deleteId = null },
+                onConfirm = {
+                    update(library.remove(target.id))
+                    deleteId = null
+                },
+            )
         }
-        if (restore) Dialog(onDismissRequest = { restore = false }) {
-            NgDialog(stringResource(R.string.restore_default), variant = NgDialogVariant.SIMPLE_CONFIRMATION, actions = {
-                NgDialogTextActionButton(stringResource(R.string.cancel), { restore = false }, secondary = true, modifier = Modifier.weight(1f))
-                NgDialogTextActionButton(stringResource(R.string.restore_default), {
-                    update(library.restore(ParagraphCommentBubbleSettings.defaults())); restore = false
-                }, danger = true, modifier = Modifier.weight(1f))
-            }) { Text(stringResource(R.string.paragraph_icon_restore_confirm), color = Color(NgTheme.colors.onSurface), fontSize = 14.sp) }
+        if (restore) {
+            NgConfirmationDialog(
+                title = stringResource(R.string.ng_restore_bubbles),
+                message = stringResource(R.string.paragraph_icon_restore_confirm),
+                confirmText = stringResource(R.string.ng_clear_and_restore),
+                style = readFloatingGlassStyle(),
+                onDismiss = { restore = false },
+                onConfirm = {
+                    update(library.restore(ParagraphCommentBubbleSettings.defaults()))
+                    restore = false
+                },
+            )
         }
     }
 }
@@ -394,7 +408,7 @@ private fun ParagraphIconItemButton(icon: Int, description: String, enabled: Boo
 @Composable
 private fun ParagraphIconHeaderButton(icon: Int, description: String, onClick: () -> Unit) {
     NgThemeSheetActionButton(onClick = onClick, contentDescription = description, touchSize = 40.dp) {
-        Icon(painterResource(icon), null, Modifier.size(21.dp), Color(NgTheme.colors.onSurfaceVariant))
+        Icon(painterResource(icon), null, Modifier.size(if (icon == R.drawable.ic_more_vert) 20.dp else 21.dp), Color(NgTheme.colors.onSurfaceVariant))
     }
 }
 

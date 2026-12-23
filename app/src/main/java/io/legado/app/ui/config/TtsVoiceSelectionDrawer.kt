@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,6 +73,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -82,7 +85,7 @@ import io.legado.app.R
 import io.legado.app.help.tts.TtsEngineSetting
 import io.legado.app.lib.theme.accentColor
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
-import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
+import io.legado.app.ui.design.components.compose.ngContentCardColor
 import io.legado.app.ui.design.components.compose.ngDrawerAccentColor
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
 import io.legado.app.ui.design.components.compose.NgLazyListFastScroller
@@ -109,15 +112,18 @@ internal data class TtsVoiceDrawerGroup(
  */
 internal data class TtsVoiceDrawerCard(
     val option: TtsVoiceOption,
-    val key: String,
-    val selected: Boolean,
-    val languageLabels: List<String>,
-    val genderLabel: String?,
-    val style: String?,
+    override val key: String,
+    override val selected: Boolean,
+    override val languageLabels: List<String>,
+    override val genderLabel: String?,
+    override val style: String?,
     val tags: List<String>,
     val canEditParams: Boolean,
     val hasVoiceParams: Boolean,
-)
+) : TtsVoiceListEntry {
+    override val name: String get() = option.voice.name
+    override val category = option.voice.voiceCategory()
+}
 
 internal data class TtsVoiceDrawerState(
     val loading: Boolean = true,
@@ -153,11 +159,16 @@ internal data class TtsVoiceDrawerTarget(
 internal data class TtsVoiceDrawerPosition(val page: Int, val row: Int)
 
 internal fun List<TtsVoiceDrawerGroup>.selectedVoiceTarget(): TtsVoiceDrawerTarget? {
+    var target: TtsVoiceDrawerTarget? = null
     for (group in this) {
-        val card = group.cards.firstOrNull { it.selected } ?: continue
-        return TtsVoiceDrawerTarget(group.engineId, card.key)
+        for (card in group.cards) {
+            if (!card.selected) continue
+            // 多个阶段各有当前声音时，不把某一个阶段误认为唯一定位目标。
+            if (target != null) return null
+            target = TtsVoiceDrawerTarget(group.engineId, card.key)
+        }
     }
-    return null
+    return target
 }
 
 internal fun List<TtsVoiceDrawerGroup>.voicePosition(
@@ -171,7 +182,8 @@ internal fun List<TtsVoiceDrawerGroup>.voicePosition(
 
 internal data class TtsVoiceDrawerTitleAction(
     val text: String,
-    @param:DrawableRes val iconRes: Int? = null,
+    @param:DrawableRes val iconRes: Int,
+    val popup: (@Composable () -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
@@ -224,6 +236,11 @@ internal fun TtsVoiceDrawerState.withUpdatedEngine(
     )
 }
 
+private class TtsVoiceDrawerLists {
+    val flat = mutableMapOf<String, LazyListState>()
+    val grouped = mutableMapOf<String, TtsVoiceGroupState>()
+}
+
 /**
  * 听书、默认声音和书籍角色共用的发音人抽屉主体。调用方只负责主题、标题操作和保存逻辑。
  */
@@ -245,6 +262,7 @@ internal fun TtsVoiceSelectionDrawerContent(
     onRetryEngine: ((String) -> Unit)? = null,
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    preferredEngineId: String? = null,
 ) {
     val drawerHeight = (LocalConfiguration.current.screenHeightDp * 0.90f).dp
     var query by remember { mutableStateOf("") }
@@ -253,14 +271,19 @@ internal fun TtsVoiceSelectionDrawerContent(
     var filtersExpanded by remember { mutableStateOf(false) }
     var locateRequest by remember { mutableIntStateOf(0) }
     var locateTarget by remember { mutableStateOf<TtsVoiceDrawerTarget?>(null) }
-    val voiceListStates = remember { mutableMapOf<String, LazyListState>() }
+    val viewMode = rememberTtsVoiceViewMode(drawer = true, searching = query.isNotBlank())
+    val unfilteredLists = remember { TtsVoiceDrawerLists() }
     val scope = rememberCoroutineScope()
     val filtersActive = query.isNotBlank() ||
         selectedLanguages.isNotEmpty() || selectedGenders.isNotEmpty()
+    val lists = if (filtersActive) {
+        remember(query, selectedLanguages, selectedGenders) { TtsVoiceDrawerLists() }
+    } else unfilteredLists
     val selectedFullTarget = remember(state.groups) { state.groups.selectedVoiceTarget() }
     val openingTarget = if (state.loading) null else remember { selectedFullTarget }
-    val orderedGroups = remember(state.groups, openingTarget) {
-        state.groups.prioritizeDrawerGroup { it.engineId == openingTarget?.engineId }
+    val openingEngine = openingTarget?.engineId ?: preferredEngineId
+    val orderedGroups = remember(state.groups, openingEngine) {
+        state.groups.prioritizeDrawerGroup { it.engineId == openingEngine }
     }
     val filteredGroups = remember(
         orderedGroups,
@@ -268,24 +291,34 @@ internal fun TtsVoiceSelectionDrawerContent(
         selectedLanguages,
         selectedGenders,
     ) {
-        orderedGroups.filterVoices(query, selectedLanguages, selectedGenders)
+        if (filtersActive) orderedGroups.filterVoices(query, selectedLanguages, selectedGenders)
+        else orderedGroups
     }
-    val selectedVisibleTarget = remember(filteredGroups) { filteredGroups.selectedVoiceTarget() }
-    val openingPosition = remember(openingTarget, filteredGroups) {
-        openingTarget?.let { filteredGroups.voicePosition(it) }
+    val selectedVisibleTarget = remember(filteredGroups, selectedFullTarget) {
+        selectedFullTarget?.takeIf { filteredGroups.voicePosition(it) != null }
+    }
+    val openingPosition = remember(openingTarget, orderedGroups) {
+        openingTarget?.let { orderedGroups.voicePosition(it) }
     }
     val pagerState = rememberPagerState(pageCount = { filteredGroups.size })
     val currentGroups by rememberUpdatedState(filteredGroups)
     val currentOnEngineOpen by rememberUpdatedState(onEngineOpen)
-    val hasIconTitleAction = titleAction?.iconRes != null
+    val toggleFilters = { filtersExpanded = !filtersExpanded }
     val voiceCardShape = remember { RoundedCornerShape(18.dp) }
-    LaunchedEffect(locateRequest, filteredGroups) {
+    LaunchedEffect(locateRequest, filteredGroups, viewMode.grouped) {
         if (locateRequest == 0) return@LaunchedEffect
         val target = locateTarget ?: return@LaunchedEffect
         val position = filteredGroups.voicePosition(target) ?: return@LaunchedEffect
         pagerState.scrollToPage(position.page)
-        voiceListStates.getOrPut(target.engineId) { LazyListState() }
-            .animateScrollToItem(position.row)
+        val cards = filteredGroups[position.page].cards
+        if (viewMode.grouped && !cards[position.row].option.systemDefault) {
+            val category = cards[position.row].category
+            val sections = cards.voiceSections()
+            lists.grouped.getOrPut(target.engineId) { TtsVoiceGroupState(sections) }
+                .open(category, sections.indexOfFirst { it.category == category })
+        } else {
+            lists.flat.getOrPut(target.engineId) { LazyListState() }.animateScrollToItem(position.row)
+        }
         locateTarget = null
     }
 
@@ -307,30 +340,16 @@ internal fun TtsVoiceSelectionDrawerContent(
             }
             NgLongDrawerHeader(
                 title = title,
+                titleFontWeight = FontWeight.Normal,
                 actionIconRes = titleAction?.iconRes ?: R.drawable.ic_tts_params_grid,
-                actionContentDescription = if (hasIconTitleAction) {
-                    titleAction.text
-                } else {
-                    "筛选发音人"
-                },
-                actionActive = !hasIconTitleAction && (filtersExpanded || filtersActive),
-                onActionClick = if (hasIconTitleAction) {
-                    titleAction.onClick
-                } else {
-                    { filtersExpanded = !filtersExpanded }
-                },
-                trailingActionText = titleAction?.text.takeUnless { hasIconTitleAction },
-                onTrailingActionClick = titleAction?.onClick.takeUnless { hasIconTitleAction },
-                secondaryActionIconRes = R.drawable.ic_tts_params_grid.takeIf {
-                    hasIconTitleAction
-                },
+                actionContentDescription = titleAction?.text ?: "筛选发音人",
+                actionActive = titleAction == null && (filtersExpanded || filtersActive),
+                onActionClick = titleAction?.onClick ?: toggleFilters,
+                actionPopup = titleAction?.popup,
+                secondaryActionIconRes = R.drawable.ic_tts_params_grid.takeIf { titleAction != null },
                 secondaryActionContentDescription = "筛选发音人",
-                secondaryActionActive = hasIconTitleAction && (filtersExpanded || filtersActive),
-                onSecondaryActionClick = if (hasIconTitleAction) {
-                    { filtersExpanded = !filtersExpanded }
-                } else {
-                    null
-                },
+                secondaryActionActive = titleAction != null && (filtersExpanded || filtersActive),
+                onSecondaryActionClick = toggleFilters.takeIf { titleAction != null },
                 tertiaryActionIconRes = R.drawable.ic_refresh_black_24dp.takeIf { onRefresh != null },
                 tertiaryActionContentDescription = "刷新发音人",
                 tertiaryActionLoading = refreshing,
@@ -387,25 +406,34 @@ internal fun TtsVoiceSelectionDrawerContent(
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .selectableGroup(),
-                    ) {
-                        filteredGroups.forEachIndexed { index, group ->
-                            key(group.engineId) {
-                                TtsVoiceEngineTab(
-                                    name = group.engineName,
-                                    selected = pagerState.currentPage == index,
-                                    onClick = {
-                                        onEngineOpen(group.engineId)
-                                        if (pagerState.currentPage != index) {
-                                            scope.launch { pagerState.animateScrollToPage(index) }
-                                        }
-                                    },
-                                )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState())
+                                .selectableGroup(),
+                        ) {
+                            filteredGroups.forEachIndexed { index, group ->
+                                key(group.engineId) {
+                                    TtsVoiceEngineTab(
+                                        name = group.engineName,
+                                        selected = pagerState.currentPage == index,
+                                        onClick = {
+                                            onEngineOpen(group.engineId)
+                                            if (pagerState.currentPage != index) {
+                                                scope.launch { pagerState.animateScrollToPage(index) }
+                                            }
+                                        },
+                                    )
+                                }
                             }
+                        }
+                        Box(
+                            Modifier.width(0.5.dp).height(18.dp)
+                                .background(Color(NgTheme.colors.onSurface).copy(alpha = 0.16f)),
+                        )
+                        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+                            TtsVoiceViewButton(viewMode, Color(NgTheme.colors.onSurfaceVariant))
                         }
                     }
                     HorizontalDivider(
@@ -450,9 +478,21 @@ internal fun TtsVoiceSelectionDrawerContent(
                             },
                     ) { page ->
                         val group = filteredGroups[page]
-                        val voiceListState = voiceListStates.getOrPut(group.engineId) {
-                            LazyListState(
-                                firstVisibleItemIndex = openingPosition?.takeIf { it.page == page }?.row ?: 0,
+                        val showVoice: @Composable (TtsVoiceDrawerCard, Boolean?) -> Unit = { card, last ->
+                            TtsVoiceSelectionCard(
+                                card = card,
+                                compactLast = last,
+                                previewState = state.preview.takeIf {
+                                    it.key == card.key
+                                }?.state ?: TtsVoicePreviewState.IDLE,
+                                shape = voiceCardShape,
+                                selectionColor = selectionColor,
+                                enableLongPressPreview = enableLongPressPreview,
+                                onSelect = { onSelect(card.option) },
+                                onPreview = { onPreview(card.option) },
+                                onEditParams = onEditParams?.let { edit ->
+                                    { edit(card.option) }
+                                },
                             )
                         }
                         val unfilteredGroup = orderedGroups[page]
@@ -461,17 +501,33 @@ internal fun TtsVoiceSelectionDrawerContent(
                                 text = "正在获取发音人…",
                                 showProgress = true,
                             )
-                            group.emptyMessage != null -> TtsVoiceDrawerMessage(group.emptyMessage)
                             group.needsFetch && onRetryEngine != null -> TtsVoiceDrawerRetryMessage(
                                 text = if (group.fetchFailed) "获取发音人失败" else "尚未获取发音人",
                                 onRetry = { onRetryEngine(group.engineId) },
                                 actionText = if (group.fetchFailed) "重新获取" else "获取发音人",
                             )
-                            unfilteredGroup.cards.isEmpty() -> TtsVoiceDrawerMessage(emptyText)
+                            unfilteredGroup.cards.isEmpty() ->
+                                TtsVoiceDrawerMessage(unfilteredGroup.emptyMessage ?: emptyText)
                             group.cards.isEmpty() -> TtsVoiceDrawerMessage(
                                 if (filtersActive) "没有匹配的发音人" else emptyText,
                             )
+                            viewMode.grouped && group.cards.singleOrNull()?.option?.systemDefault != true -> {
+                                val sections = remember(group.cards) { group.cards.voiceSections() }
+                                TtsVoiceGroupedList(
+                                    sections = sections,
+                                    state = lists.grouped.getOrPut(group.engineId) { TtsVoiceGroupState(sections) },
+                                    drawer = true,
+                                    row = showVoice,
+                                )
+                            }
                             else -> Box(modifier = Modifier.fillMaxSize()) {
+                                val voiceListState = lists.flat.getOrPut(group.engineId) {
+                                    LazyListState(
+                                        firstVisibleItemIndex = openingPosition?.takeIf {
+                                            it.page == page && !filtersActive
+                                        }?.row ?: 0,
+                                    )
+                                }
                                 LazyColumn(
                                     state = voiceListState,
                                     modifier = Modifier.fillMaxSize(),
@@ -482,20 +538,7 @@ internal fun TtsVoiceSelectionDrawerContent(
                                         key = { it.key },
                                         contentType = { "voice" },
                                     ) { card ->
-                                        TtsVoiceSelectionCard(
-                                            card = card,
-                                            previewState = state.preview.takeIf {
-                                                it.key == card.key
-                                            }?.state ?: TtsVoicePreviewState.IDLE,
-                                            shape = voiceCardShape,
-                                            selectionColor = selectionColor,
-                                            enableLongPressPreview = enableLongPressPreview,
-                                            onSelect = { onSelect(card.option) },
-                                            onPreview = { onPreview(card.option) },
-                                            onEditParams = onEditParams?.let { edit ->
-                                                { edit(card.option) }
-                                            },
-                                        )
+                                        showVoice(card, null)
                                     }
                                 }
                                 NgLazyListFastScroller(
@@ -576,7 +619,7 @@ private fun TtsVoiceFilterPanel(
             .fillMaxWidth()
             .padding(top = 6.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(ngDrawerContentCardColor())
+            .background(ngContentCardColor())
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         TtsVoiceSearchField(query, onQueryChange, searchHint)
@@ -663,6 +706,7 @@ private fun TtsVoiceFilterPanel(
 @Composable
 private fun TtsVoiceSelectionCard(
     card: TtsVoiceDrawerCard,
+    compactLast: Boolean?,
     previewState: TtsVoicePreviewState,
     shape: RoundedCornerShape,
     selectionColor: Color,
@@ -676,37 +720,46 @@ private fun TtsVoiceSelectionCard(
     } else {
         Modifier.clickable(onClick = onSelect)
     }
+    val actions: @Composable RowScope.() -> Unit = {
+        if (card.canEditParams && onEditParams != null) {
+            TtsVoiceCardParams(active = card.hasVoiceParams, onClick = onEditParams)
+        }
+        TtsVoiceCardPreview(previewState, onPreview)
+    }
+    if (compactLast != null) {
+        TtsCompactVoiceRow(
+            item = card,
+            last = compactLast,
+            drawer = true,
+            modifier = cardClickModifier.semantics { selected = card.selected },
+            trailing = actions,
+        )
+        return
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 70.dp)
             .clip(shape)
-            .background(ngDrawerContentCardColor())
-            .then(cardClickModifier),
+            .background(ngContentCardColor())
+            .then(cardClickModifier)
+            .semantics { selected = card.selected },
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 70.dp)
                 .padding(start = 18.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                TtsVoiceCardHeader(card)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(end = 8.dp)) { TtsVoiceCardHeader(card) }
+                actions()
+            }
+            if (card.tags.isNotEmpty()) {
                 TtsVoiceCardTags(card.tags)
+                Spacer(Modifier.height(6.dp))
             }
-            if (card.canEditParams && onEditParams != null) {
-                TtsVoiceCardParams(
-                    active = card.hasVoiceParams,
-                    onClick = onEditParams,
-                )
-            }
-            TtsVoiceCardPreview(previewState, onPreview)
         }
         if (card.selected) {
             Box(
@@ -759,7 +812,7 @@ private fun TtsVoiceCardHeader(card: TtsVoiceDrawerCard) {
             text = card.option.voice.name,
             color = Color(NgTheme.colors.onSurface),
             fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight(NgTheme.typography.contentNameWeight),
             maxLines = 1,
         )
         when (card.genderLabel) {
@@ -920,7 +973,7 @@ private fun TtsVoiceFilterChip(
 }
 
 @Composable
-private fun TtsVoiceGenderIcon(iconRes: Int, colorRes: Int) {
+internal fun TtsVoiceGenderIcon(iconRes: Int, colorRes: Int) {
     Icon(
         painter = painterResource(iconRes),
         contentDescription = null,
@@ -932,7 +985,7 @@ private fun TtsVoiceGenderIcon(iconRes: Int, colorRes: Int) {
 }
 
 @Composable
-private fun TtsVoiceTagChip(
+internal fun TtsVoiceTagChip(
     text: String,
     contentColorRes: Int,
     containerColorRes: Int,
@@ -946,7 +999,7 @@ private fun TtsVoiceTagChip(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
-            .widthIn(max = 116.dp)
+            .widthIn(max = 144.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(colorResource(containerColorRes))
             .padding(horizontal = 8.dp, vertical = 3.dp),

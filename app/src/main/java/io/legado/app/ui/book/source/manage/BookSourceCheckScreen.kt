@@ -49,11 +49,13 @@ import io.legado.app.model.CheckSourceResultKind
 import io.legado.app.model.CheckSourceStage
 import io.legado.app.model.CheckSourceTaskState
 import io.legado.app.model.CheckSourceTaskStatus
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgVisualSurface
+import io.legado.app.ui.design.components.compose.rememberNgSolidButtonColors
 import io.legado.app.ui.design.theme.NgTheme
 import kotlinx.coroutines.delay
 
@@ -134,9 +136,7 @@ private fun BookSourceCheckTopBar(onBack: () -> Unit) {
             Text(
                 text = stringResource(R.string.book_source_check_task_title),
                 color = Color(NgTheme.colors.onSurface),
-                fontSize = 20.sp,
-                lineHeight = 24.sp,
-                fontWeight = FontWeight.Medium,
+                style = NgContentTypography.longListHeader,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -192,9 +192,7 @@ private fun BookSourceCheckSummary(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         role = NgMaterialRole.CONTENT,
         cornerRadius = 18.dp,
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_surface_card),
-        ),
+        style = NgGlassDefaults.contentCardStyle(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
     ) {
         Row(
@@ -207,7 +205,7 @@ private fun BookSourceCheckSummary(
                     color = Color(NgTheme.colors.onSurface),
                     fontSize = 21.sp,
                     lineHeight = 26.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Normal,
                 )
                 if (currentText.isNotBlank()) {
                     Text(
@@ -222,12 +220,13 @@ private fun BookSourceCheckSummary(
                 }
             }
             if (running || canHandleResults) {
+                val actionColors = rememberNgSolidButtonColors(Color(NgTheme.colors.primary))
                 Surface(
                     modifier = Modifier
                         .height(30.dp)
                         .clickable(onClick = if (running) onCancel else onHandleResults),
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(NgTheme.colors.primary),
+                    color = Color(actionColors.container),
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 11.dp),
@@ -238,7 +237,7 @@ private fun BookSourceCheckSummary(
                                 if (running) R.string.cancel
                                 else R.string.book_source_check_handle_results
                             ),
-                            color = Color.White,
+                            color = Color(actionColors.content),
                             fontSize = 13.sp,
                         )
                     }
@@ -290,12 +289,12 @@ private fun BookSourceCheckSummary(
             CheckSourceStatistic(
                 label = stringResource(R.string.book_source_check_passed),
                 value = state.passedCount,
-                color = colorResource(R.color.ng_success),
+                color = colorResource(R.color.ng_card_success),
             )
             CheckSourceStatistic(
                 label = stringResource(R.string.book_source_check_failed),
                 value = state.failedCount,
-                color = colorResource(R.color.ng_error),
+                color = colorResource(R.color.ng_card_error),
             )
             CheckSourceStatistic(
                 label = stringResource(R.string.book_source_check_blocked),
@@ -418,9 +417,7 @@ private fun BookSourceCheckResultList(
             .padding(start = 14.dp, top = 2.dp, end = 14.dp, bottom = 6.dp),
         role = NgMaterialRole.CONTENT,
         cornerRadius = 18.dp,
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_surface_card),
-        ),
+        style = NgGlassDefaults.contentCardStyle(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             BookSourceCheckFilters(
@@ -480,10 +477,9 @@ private fun BookSourceCheckResultRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = item.sourceName,
+                    modifier = Modifier.weight(1f, fill = false),
                     color = Color(NgTheme.colors.onSurface),
-                    fontSize = 16.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = NgContentTypography.cardName,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -545,8 +541,7 @@ private fun CheckSourceTypeTag(sourceType: Int) {
             text = text,
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
             color = Color(NgTheme.colors.primary),
-            fontSize = 9.sp,
-            lineHeight = 11.sp,
+            style = NgContentTypography.compactLabel,
             maxLines = 1,
         )
     }
@@ -603,8 +598,8 @@ private fun stageLabel(stage: CheckSourceStage): String = stringResource(
 
 @Composable
 private fun resultStatusColor(status: CheckSourceItemStatus): Color = when (status) {
-    CheckSourceItemStatus.PASSED, CheckSourceItemStatus.RUNNING -> colorResource(R.color.ng_success)
-    CheckSourceItemStatus.FAILED -> colorResource(R.color.ng_error)
+    CheckSourceItemStatus.PASSED, CheckSourceItemStatus.RUNNING -> colorResource(R.color.ng_card_success)
+    CheckSourceItemStatus.FAILED -> colorResource(R.color.ng_card_error)
     CheckSourceItemStatus.BLOCKED -> colorResource(R.color.ng_warning)
     else -> Color(NgTheme.colors.onSurfaceVariant)
 }

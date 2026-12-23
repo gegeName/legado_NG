@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -72,9 +74,11 @@ import io.legado.app.help.source.isSupportedExploreKind
 import io.legado.app.help.source.renderRole
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgGlassStyle
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgVisualSurface
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.design.theme.ngBackdropPrimaryTextStyle
 import io.legado.app.ui.design.theme.ngBackdropSecondaryTextStyle
@@ -454,15 +458,24 @@ private fun ExploreListSourceItem(
                 }
             )
         }
-        if (expanded && kinds != null) {
-            ExploreKindRows(
-                source = source,
-                kinds = kinds,
-                onOpenKind = onOpenKind,
-                onShowError = onShowError,
-                onRefreshSource = onRefreshSource,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+        if (expanded) {
+            var previousHeight by remember(source.bookSourceUrl) { mutableIntStateOf(0) }
+            if (kinds != null) {
+                // An edited source can have the same address but new JS handlers.
+                key(source.lastUpdateTime) {
+                    ExploreKindRows(
+                        source = source,
+                        kinds = kinds,
+                        onOpenKind = onOpenKind,
+                        onShowError = onShowError,
+                        onRefreshSource = onRefreshSource,
+                        modifier = Modifier.onSizeChanged { previousHeight = it.height }.padding(top = 4.dp)
+                    )
+                }
+            } else if (loading && previousHeight > 0) {
+                // Don't clamp the list's scroll offset while replacing the last row's categories.
+                Spacer(Modifier.height(with(LocalDensity.current) { previousHeight.toDp() }))
+            }
         }
     }
 }
@@ -474,14 +487,15 @@ private fun ExploreSourceMenu(
     onDismiss: () -> Unit,
     onAction: (Int) -> Unit
 ) {
+    if (!rememberNgMenuOpened(expanded)) return
     val items = remember(source.hasLoginUrl) {
         buildList {
-            add(NgExpandableActionMenuItem(R.id.menu_edit, R.string.edit, R.drawable.ic_edit))
+            add(NgExpandableActionMenuItem(R.id.menu_edit, R.string.edit, R.drawable.ic_menu_tabler_edit))
             add(
                 NgExpandableActionMenuItem(
                     R.id.menu_top,
                     R.string.to_top,
-                    R.drawable.ic_arrow_drop_up
+                    R.drawable.ic_menu_tabler_arrow_bar_to_up
                 )
             )
             if (source.hasLoginUrl) {
@@ -489,7 +503,7 @@ private fun ExploreSourceMenu(
                     NgExpandableActionMenuItem(
                         R.id.menu_login,
                         R.string.login,
-                        R.drawable.ic_lock_outline
+                        R.drawable.ic_menu_tabler_login_2
                     )
                 )
             }
@@ -497,7 +511,7 @@ private fun ExploreSourceMenu(
                 NgExpandableActionMenuItem(
                     R.id.menu_search,
                     R.string.search,
-                    R.drawable.ic_search,
+                    R.drawable.ic_menu_tabler_search,
                     dividerBefore = true
                 )
             )
@@ -505,14 +519,14 @@ private fun ExploreSourceMenu(
                 NgExpandableActionMenuItem(
                     R.id.menu_refresh,
                     R.string.refresh,
-                    R.drawable.ic_refresh_black_24dp
+                    R.drawable.ic_menu_tabler_refresh
                 )
             )
             add(
                 NgExpandableActionMenuItem(
                     R.id.menu_del,
                     R.string.delete,
-                    R.drawable.ic_outline_delete,
+                    R.drawable.ic_book_info_delete,
                     dividerBefore = true
                 )
             )
@@ -524,7 +538,7 @@ private fun ExploreSourceMenu(
         items = items,
         onItemClick = { onAction(it.itemId) },
         modifier = exploreDropdownMenuBounds(),
-        width = 168.dp
+        widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT
     )
 }
 

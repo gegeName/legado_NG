@@ -47,16 +47,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.data.entities.ReplaceRule
+import io.legado.app.ui.design.components.compose.NgCheckbox
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFlatActionRail
-import io.legado.app.ui.design.components.compose.NgFlatActionRailItem
-import io.legado.app.ui.design.components.compose.NgFlatActionRailVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgGlassSurface
+import io.legado.app.ui.design.components.compose.NgManagementSelectionRow
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
 import io.legado.app.ui.design.components.compose.NgSearchBar
@@ -64,9 +64,9 @@ import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.ngDraggedItem
 import io.legado.app.ui.design.components.compose.ngReorderAfterLongPress
 import io.legado.app.ui.design.components.compose.ngSlideSelect
-import io.legado.app.ui.design.components.compose.rememberNgExpandableActionMenuContentWidth
 import io.legado.app.ui.design.components.compose.rememberNgLazyReorderState
 import io.legado.app.ui.design.components.compose.rememberNgLazySlideSelectState
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.splitNotBlank
 
@@ -254,7 +254,8 @@ private fun ReplaceRuleTopBar(
                 NgExpandableActionMenuItem(
                     FILTER_ACTION_ALL,
                     R.string.all,
-                    R.drawable.ic_check_circle_outline,
+                    R.drawable.ic_menu_tabler_select_all,
+                    reserveIndicatorSpace = true,
                     checked = activeFilter == ReplaceRuleFilter.All,
                 )
             )
@@ -262,7 +263,8 @@ private fun ReplaceRuleTopBar(
                 NgExpandableActionMenuItem(
                     FILTER_ACTION_ENABLED,
                     R.string.enabled,
-                    R.drawable.ic_check_circle_outline,
+                    R.drawable.ic_menu_tabler_circle_check,
+                    reserveIndicatorSpace = true,
                     checked = activeFilter == ReplaceRuleFilter.Enabled,
                 )
             )
@@ -270,7 +272,8 @@ private fun ReplaceRuleTopBar(
                 NgExpandableActionMenuItem(
                     FILTER_ACTION_DISABLED,
                     R.string.disabled,
-                    R.drawable.ic_block_outline,
+                    R.drawable.ic_menu_tabler_ban,
+                    reserveIndicatorSpace = true,
                     checked = activeFilter == ReplaceRuleFilter.Disabled,
                 )
             )
@@ -278,7 +281,8 @@ private fun ReplaceRuleTopBar(
                 NgExpandableActionMenuItem(
                     FILTER_ACTION_NONE,
                     R.string.no_group,
-                    R.drawable.ic_folder_open,
+                    R.drawable.ic_menu_tabler_folder_off,
+                    reserveIndicatorSpace = true,
                     checked = activeFilter == ReplaceRuleFilter.NoGroup,
                 )
             )
@@ -288,7 +292,8 @@ private fun ReplaceRuleTopBar(
                         itemId = FILTER_ACTION_DYNAMIC_BASE + index,
                         titleRes = 0,
                         title = group,
-                        iconRes = R.drawable.ic_folder_open,
+                        iconRes = R.drawable.ic_menu_tabler_folder,
+                        reserveIndicatorSpace = true,
                         checked = activeFilter == ReplaceRuleFilter.Group(group),
                     )
                 )
@@ -300,27 +305,27 @@ private fun ReplaceRuleTopBar(
             NgExpandableActionMenuItem(
                 TOP_ACTION_ADD,
                 R.string.add_replace_rule,
-                R.drawable.ic_add,
+                R.drawable.ic_menu_tabler_plus,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_MANAGE_GROUPS,
                 R.string.group_manage,
-                R.drawable.ic_settings,
+                R.drawable.ic_menu_tabler_settings,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_IMPORT_LOCAL,
                 R.string.import_local,
-                R.drawable.ic_folder_open,
+                R.drawable.ic_menu_tabler_folder_open,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_IMPORT_ONLINE,
                 R.string.import_on_line,
-                R.drawable.ic_outline_cloud_24,
+                R.drawable.ic_menu_tabler_cloud_download,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_IMPORT_QR,
                 R.string.import_by_qr_code,
-                R.drawable.ic_scan,
+                R.drawable.ic_menu_tabler_qrcode,
             ),
         )
     }
@@ -386,6 +391,7 @@ private fun ReplaceRuleTopBar(
                         items = filterItems,
                         menuContainerColor = colorResource(R.color.ng_surface_card),
                         properties = PopupProperties(focusable = true),
+                        widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                         onItemClick = { item ->
                             filterMenuState.close()
                             when (item.itemId) {
@@ -427,6 +433,8 @@ private fun ReplaceRuleTopBar(
                         sideSlideEndMargin = 14.dp,
                         menuContainerColor = colorResource(R.color.ng_surface_card),
                         properties = PopupProperties(focusable = true, clippingEnabled = false),
+                        minContentWidth = 136.dp,
+                        widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                         onItemClick = { item ->
                             mainMenuState.close()
                             when (item.itemId) {
@@ -531,9 +539,7 @@ private fun ReplaceRulePanel(
             modifier = Modifier.fillMaxSize(),
             role = NgMaterialRole.CONTENT,
             shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card),
-            ),
+            style = NgGlassDefaults.contentCardStyle(),
             liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -719,7 +725,7 @@ private fun ReplaceRuleSectionRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NgFileSelectionCheckbox(
+        NgCheckbox(
             checked = allSelected,
             onCheckedChange = onSelectionChange,
         )
@@ -753,8 +759,7 @@ private fun ReplaceRuleSectionRow(
                 .background(Color(NgTheme.colors.selectedContainer).copy(alpha = 0.62f))
                 .padding(horizontal = 7.dp, vertical = 2.dp),
             color = Color(NgTheme.colors.onSurfaceVariant),
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
+            style = NgContentTypography.smallSummary,
             maxLines = 1,
         )
         Box(
@@ -776,6 +781,60 @@ private fun ReplaceRuleSectionRow(
 }
 
 @Composable
+private fun replaceRuleMenuItems(enabled: Boolean): List<NgExpandableActionMenuItem> =
+    remember(enabled) {
+        buildList {
+            if (enabled) {
+                add(
+                    NgExpandableActionMenuItem(
+                        ROW_ACTION_DISABLE,
+                        R.string.replace_rule_disable,
+                        R.drawable.ic_menu_tabler_ban,
+                    )
+                )
+            } else {
+                add(
+                    NgExpandableActionMenuItem(
+                        ROW_ACTION_ENABLE,
+                        R.string.enable,
+                        R.drawable.ic_menu_tabler_circle_check,
+                    )
+                )
+            }
+            add(
+                NgExpandableActionMenuItem(
+                    ROW_ACTION_EDIT,
+                    R.string.edit,
+                    R.drawable.ic_menu_tabler_edit,
+                )
+            )
+            add(
+                NgExpandableActionMenuItem(
+                    ROW_ACTION_TOP,
+                    R.string.to_top,
+                    R.drawable.ic_menu_tabler_arrow_bar_to_up,
+                )
+            )
+            add(
+                NgExpandableActionMenuItem(
+                    ROW_ACTION_BOTTOM,
+                    R.string.to_bottom,
+                    R.drawable.ic_menu_tabler_arrow_bar_to_down,
+                )
+            )
+            add(
+                NgExpandableActionMenuItem(
+                    ROW_ACTION_DELETE,
+                    R.string.delete,
+                    R.drawable.ic_book_info_delete,
+                    dividerBefore = true,
+                    danger = true,
+                )
+            )
+        }
+    }
+
+@Composable
 private fun ReplaceRuleRow(
     rule: ReplaceRule,
     selected: Boolean,
@@ -791,57 +850,6 @@ private fun ReplaceRuleRow(
     bodyDragModifier: Modifier?,
 ) {
     val menuState = remember(rule.id) { NgPopupToggleState() }
-    val menuItems = remember(rule.id, rule.isEnabled) {
-        buildList {
-            if (rule.isEnabled) {
-                add(
-                    NgExpandableActionMenuItem(
-                        ROW_ACTION_DISABLE,
-                        R.string.replace_rule_disable,
-                        R.drawable.ic_block_outline,
-                    )
-                )
-            } else {
-                add(
-                    NgExpandableActionMenuItem(
-                        ROW_ACTION_ENABLE,
-                        R.string.enable,
-                        R.drawable.ic_check_circle_outline,
-                    )
-                )
-            }
-            add(
-                NgExpandableActionMenuItem(
-                    ROW_ACTION_EDIT,
-                    R.string.edit,
-                    R.drawable.ic_edit,
-                )
-            )
-            add(
-                NgExpandableActionMenuItem(
-                    ROW_ACTION_TOP,
-                    R.string.to_top,
-                    R.drawable.ic_arrow_drop_up,
-                )
-            )
-            add(
-                NgExpandableActionMenuItem(
-                    ROW_ACTION_BOTTOM,
-                    R.string.to_bottom,
-                    R.drawable.ic_arrow_down,
-                )
-            )
-            add(
-                NgExpandableActionMenuItem(
-                    ROW_ACTION_DELETE,
-                    R.string.delete,
-                    R.drawable.ic_book_info_delete,
-                    dividerBefore = true,
-                    danger = true,
-                )
-            )
-        }
-    }
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -857,7 +865,7 @@ private fun ReplaceRuleRow(
                 .padding(start = if (inSection) 12.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NgFileSelectionCheckbox(
+            NgCheckbox(
                 checked = selected,
                 onCheckedChange = onSelectionChange,
             )
@@ -906,10 +914,12 @@ private fun ReplaceRuleRow(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+                if (!rememberNgMenuOpened(menuState.expanded)) return@Box
                 NgExpandableActionMenu(
                     expanded = menuState.expanded,
                     onDismissRequest = menuState::onDismissRequest,
-                    items = menuItems,
+                    items = replaceRuleMenuItems(rule.isEnabled),
+                    widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                     onItemClick = { item ->
                         menuState.close()
                         when (item.itemId) {
@@ -955,27 +965,27 @@ private fun ReplaceRuleBottomDock(
             NgExpandableActionMenuItem(
                 BATCH_ACTION_ENABLE,
                 R.string.enable_selection,
-                R.drawable.ic_check_circle_outline,
+                R.drawable.ic_menu_tabler_circle_check,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_DISABLE,
                 R.string.disable_selection,
-                R.drawable.ic_block_outline,
+                R.drawable.ic_menu_tabler_ban,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_TOP,
                 R.string.selection_to_top,
-                R.drawable.ic_arrow_drop_up,
+                R.drawable.ic_menu_tabler_arrow_bar_to_up,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_BOTTOM,
                 R.string.selection_to_bottom,
-                R.drawable.ic_arrow_down,
+                R.drawable.ic_menu_tabler_arrow_bar_to_down,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_EXPORT,
                 R.string.export_selection,
-                R.drawable.ic_export,
+                R.drawable.ic_menu_tabler_file_export,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_DELETE,
@@ -986,8 +996,6 @@ private fun ReplaceRuleBottomDock(
             ),
         )
     }
-    val menuWidth = rememberNgExpandableActionMenuContentWidth(menuItems)
-    val moreSegmentWidth = 220.dp / 3f
     NgGlassSurface(
         modifier = modifier.fillMaxWidth(),
         role = NgMaterialRole.CONTROL,
@@ -996,79 +1004,38 @@ private fun ReplaceRuleBottomDock(
             containerColor = colorResource(R.color.ng_bookshelf_manage_control_surface),
         ),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.replace_rule_selected_count, selectedCount),
-                modifier = Modifier.weight(1f),
-                color = Color(NgTheme.colors.onSurface),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        NgManagementSelectionRow(
+            status = stringResource(R.string.replace_rule_selected_count, selectedCount),
+            selectionEnabled = totalCount > 0,
+            moreEnabled = selectedCount > 0,
+            menuState = menuState,
+            onSelectAll = onSelectAll,
+            onInvertSelection = onInvertSelection,
+        ) { anchor ->
+            NgExpandableActionMenu(
+                expanded = menuState.expanded,
+                onDismissRequest = menuState::onDismissRequest,
+                items = menuItems,
+                onItemClick = { item ->
+                    menuState.close()
+                    when (item.itemId) {
+                        BATCH_ACTION_ENABLE -> onEnableSelection()
+                        BATCH_ACTION_DISABLE -> onDisableSelection()
+                        BATCH_ACTION_TOP -> onMoveSelectionToTop()
+                        BATCH_ACTION_BOTTOM -> onMoveSelectionToBottom()
+                        BATCH_ACTION_EXPORT -> onExportSelection()
+                        BATCH_ACTION_DELETE -> onDeleteSelection()
+                    }
+                },
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
+                rowMinHeight = 36.dp,
+                bottomPointerHeight = 8.dp,
+                bottomPointerWidth = 18.dp,
+                bottomPointerEndOffset = 12.dp + anchor.center,
+                menuContainerColor = colorResource(R.color.ng_surface_card),
+                bottomPointerAnchorX = anchor.center,
+                offset = DpOffset(x = 0.dp, y = (-8).dp),
             )
-            Box(modifier = Modifier.width(220.dp)) {
-                NgFlatActionRail(
-                    items = listOf(
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_select_all,
-                            label = stringResource(R.string.select_all),
-                            enabled = totalCount > 0,
-                        ),
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_refresh_black_24dp,
-                            label = stringResource(R.string.revert_selection),
-                            enabled = totalCount > 0,
-                        ),
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_more_horiz,
-                            label = stringResource(R.string.more),
-                            enabled = selectedCount > 0,
-                            emphasized = menuState.expanded,
-                        ),
-                    ),
-                    onItemClick = { index ->
-                        when (index) {
-                            0 -> onSelectAll()
-                            1 -> onInvertSelection()
-                            else -> menuState.onAnchorClick()
-                        }
-                    },
-                    variant = NgFlatActionRailVariant.INLINE_DIVIDED,
-                    trailingOverlay = {
-                        NgExpandableActionMenu(
-                            expanded = menuState.expanded,
-                            onDismissRequest = menuState::onDismissRequest,
-                            items = menuItems,
-                            onItemClick = { item ->
-                                menuState.close()
-                                when (item.itemId) {
-                                    BATCH_ACTION_ENABLE -> onEnableSelection()
-                                    BATCH_ACTION_DISABLE -> onDisableSelection()
-                                    BATCH_ACTION_TOP -> onMoveSelectionToTop()
-                                    BATCH_ACTION_BOTTOM -> onMoveSelectionToBottom()
-                                    BATCH_ACTION_EXPORT -> onExportSelection()
-                                    BATCH_ACTION_DELETE -> onDeleteSelection()
-                                }
-                            },
-                            width = menuWidth,
-                            rowMinHeight = 36.dp,
-                            bottomPointerHeight = 8.dp,
-                            bottomPointerWidth = 18.dp,
-                            bottomPointerEndOffset = 12.dp + moreSegmentWidth / 2f,
-                            menuContainerColor = colorResource(R.color.ng_surface_card),
-                            offset = DpOffset(
-                                x = 12.dp + moreSegmentWidth - menuWidth,
-                                y = (-8).dp,
-                            ),
-                        )
-                    },
-                )
-            }
         }
     }
 }

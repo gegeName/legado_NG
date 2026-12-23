@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.ui.design.components.compose.*
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 
 /** Only the listening drawer opts in; full-screen management keeps its existing geometry. */
@@ -97,7 +98,7 @@ internal fun BgmListeningLibraryHeader(
             verticalAlignment = Alignment.CenterVertically) {
             if (playlist != null) {
                 BgmListeningToolbarAction(R.drawable.ic_chevron_left_search, "返回歌单", onBack, enabled)
-                BgmText(playlist.title, Modifier.weight(1f), strong = true)
+                BgmText(playlist.title, Modifier.weight(1f))
                 BgmText("${playlist.trackCount} 首", Modifier.padding(start = 8.dp, end = 4.dp), secondary = true)
                 menu()
             } else {
@@ -186,11 +187,13 @@ internal fun BgmListeningTrackActions(actions: List<BgmSelectionAction>, enabled
     LaunchedEffect(enabled) { if (!enabled) menu.close() }
     Box {
         BgmTrackActionButton(R.drawable.ic_more_vert, "更多", menu::onAnchorClick, enabled)
+        if (!rememberNgMenuOpened(menu.expanded)) return@Box
         NgExpandableActionMenu(menu.expanded, menu::onDismissRequest,
             items = actions.mapIndexed { index, action ->
                 NgExpandableActionMenuItem(index + 1, 0, action.icon, title = action.title,
                     enabled = enabled && action.enabled, danger = action.danger)
             },
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
             onItemClick = { item ->
                 menu.close()
                 actions.getOrNull(item.itemId - 1)?.takeIf { enabled && it.enabled }?.action?.invoke()

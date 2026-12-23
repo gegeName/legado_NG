@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,20 +27,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.help.config.ReadHighlightRule
+import io.legado.app.ui.design.components.compose.NgCheckbox
 import io.legado.app.ui.design.components.compose.NgFormGroupDivider
 import io.legado.app.ui.design.components.compose.NgFormPanel
 import io.legado.app.ui.design.components.compose.NgFormPanelVariant
@@ -267,7 +263,7 @@ private fun HighlightBatchRuleRow(rule: ReadHighlightRule, selected: Boolean, co
             .padding(start = 8.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.size(40.dp))
+        NgCheckbox(checked = selected, onCheckedChange = null, modifier = Modifier.size(40.dp))
         Text(rule.name.ifBlank { rule.pattern.ifBlank { stringResource(R.string.highlight_rule_default_name) } }, Modifier.weight(1f), color = contentColor, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -302,40 +298,28 @@ internal fun HighlightManagedRuleRow(
     onAction: (HighlightRuleMenuAction) -> Unit,
 ) {
     var expanded by remember(rule.id) { mutableStateOf(false) }
-    val copyLabel = stringResource(R.string.read_highlight_copy_action)
-    val exportLabel = stringResource(R.string.export_str)
-    val restoreLabel = stringResource(R.string.restore_default)
-    val deleteLabel = stringResource(R.string.delete)
-    val options = buildList {
-        add(ReadMoreConfigOption(HighlightRuleMenuAction.COPY.name, copyLabel))
-        add(ReadMoreConfigOption(HighlightRuleMenuAction.EXPORT.name, exportLabel))
-        if (canRestore) add(ReadMoreConfigOption(HighlightRuleMenuAction.RESTORE.name, restoreLabel))
-        add(ReadMoreConfigOption(HighlightRuleMenuAction.DELETE.name, deleteLabel))
-    }
-    val menuWidth = if (expanded) {
-        val density = LocalDensity.current
-        val measurer = rememberTextMeasurer()
-        val textStyle = TextStyle(fontFamily = NgTheme.fontFamily, fontSize = 14.sp)
-        val availableWidth = (LocalConfiguration.current.screenWidthDp.dp - 16.dp).coerceAtLeast(1.dp)
-        val minimumWidth = minOf(100.dp * density.fontScale.coerceAtLeast(1f), availableWidth)
-        val longest = options.maxOfOrNull { option ->
-            with(density) { measurer.measure(option.label, textStyle, maxLines = 1).size.width.toDp() }
-        } ?: 0.dp
-        (longest + 40.dp).coerceIn(minimumWidth, availableWidth)
-    } else {
-        100.dp
-    }
     HighlightOverviewRuleRow(
         rule = rule, usesLinkedRules = usesLinkedRules, usedByCurrent = usedByCurrent,
         onlyThisBook = onlyThisBook, contentColor = contentColor, accentColor = accentColor,
         onEdit = onEdit, onEnabledChanged = onEnabledChanged, onManage = { expanded = true },
-        manageMenu = {
+        manageMenu = menu@{
+            if (!expanded) return@menu
+            val copyLabel = stringResource(R.string.read_highlight_copy_action)
+            val exportLabel = stringResource(R.string.export_str)
+            val restoreLabel = stringResource(R.string.restore_default)
+            val deleteLabel = stringResource(R.string.delete)
+            val options = buildList {
+                add(ReadMoreConfigOption(HighlightRuleMenuAction.COPY.name, copyLabel, R.drawable.ic_menu_tabler_copy))
+                add(ReadMoreConfigOption(HighlightRuleMenuAction.EXPORT.name, exportLabel, R.drawable.ic_menu_tabler_file_export))
+                if (canRestore) add(ReadMoreConfigOption(HighlightRuleMenuAction.RESTORE.name, restoreLabel, R.drawable.ic_menu_tabler_restore))
+                add(ReadMoreConfigOption(HighlightRuleMenuAction.DELETE.name, deleteLabel, R.drawable.ic_book_info_delete))
+            }
             ReadChoicePopup(
                 expanded = expanded, options = options, selectedValue = null,
                 onDismissRequest = { expanded = false },
                 onSelected = { value -> HighlightRuleMenuAction.entries.firstOrNull { it.name == value }?.let(onAction) },
                 preferPopupBelow = true, scrollable = true, variant = ReadChoicePopupVariant.COMPACT,
-                menuWidth = menuWidth, useVisibleWindowBounds = true,
+                useVisibleWindowBounds = true,
             )
         },
     )

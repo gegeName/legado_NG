@@ -52,6 +52,7 @@ import io.legado.app.R
 import io.legado.app.data.entities.RssArticle
 import io.legado.app.ui.design.components.compose.NgPullRefreshBox
 import io.legado.app.ui.design.components.compose.NgSearchBar
+import io.legado.app.ui.design.components.compose.ngThemedCardColor
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.rss.RssEmptyState
 import io.legado.app.ui.rss.RssPageScaffold
@@ -88,48 +89,52 @@ internal fun RssArticlesScreen(
             RssToolbarAction(R.id.menu_search, R.string.search, R.drawable.ic_search)
         )
         if (loginVisible) add(
-            RssToolbarAction(R.id.menu_login, R.string.login, R.drawable.ic_lock_outline)
+            RssToolbarAction(
+                R.id.menu_login, R.string.login, R.drawable.ic_lock_outline,
+                menuIconRes = R.drawable.ic_menu_tabler_login_2,
+            )
         )
         add(
             RssToolbarAction(
                 R.id.menu_refresh_sort,
                 R.string.refresh_sort,
-                R.drawable.ic_refresh_black_24dp
+                R.drawable.ic_refresh_black_24dp,
+                menuIconRes = R.drawable.ic_menu_tabler_refresh,
             )
         )
         add(
             RssToolbarAction(
                 R.id.menu_set_source_variable,
                 R.string.set_source_variable,
-                R.drawable.ic_code
+                R.drawable.ic_menu_tabler_code
             )
         )
         add(
             RssToolbarAction(
                 R.id.menu_edit_source,
                 R.string.edit_source,
-                R.drawable.ic_edit
+                R.drawable.ic_menu_tabler_edit
             )
         )
         add(
             RssToolbarAction(
                 R.id.menu_switch_layout,
                 R.string.switchLayout,
-                R.drawable.ic_grid_menu
+                R.drawable.ic_menu_tabler_layout_grid
             )
         )
         add(
             RssToolbarAction(
                 R.id.menu_read_record,
                 R.string.read_record,
-                R.drawable.ic_history
+                R.drawable.ic_menu_tabler_history
             )
         )
         add(
             RssToolbarAction(
                 R.id.menu_clear,
                 R.string.clear,
-                R.drawable.ic_baseline_close,
+                R.drawable.ic_book_info_delete,
                 dividerBefore = true
             )
         )
@@ -290,7 +295,7 @@ private fun RssArticleCard(
             .fillMaxWidth()
             .clickable { onOpenArticle(article) },
         shape = RoundedCornerShape(14.dp),
-        color = Color(NgTheme.colors.surface).copy(alpha = 0.84f)
+        color = ngThemedCardColor(Color(NgTheme.colors.surface).copy(alpha = 0.84f))
     ) {
         if (style == 0) {
             Row(

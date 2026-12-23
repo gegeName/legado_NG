@@ -54,23 +54,22 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.ReadRecordShow
 import io.legado.app.ui.design.components.NgButtonVariant
-import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.compose.NgBookCover
 import io.legado.app.ui.design.components.compose.NgButton
+import io.legado.app.ui.design.components.compose.NgCheckbox
+import io.legado.app.ui.design.components.compose.NgConfirmationDialog
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDefaultBookCover
-import io.legado.app.ui.design.components.compose.NgDialog
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingSearchToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingTitleToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarActionButton
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgVisualSurface
@@ -171,16 +170,20 @@ internal fun ReadRecordScreen(
     }
 
     if (clearAllDialogVisible) {
-        ReadRecordConfirmationDialog(
+        NgConfirmationDialog(
+            title = stringResource(R.string.ng_clear_records),
             message = stringResource(R.string.read_record_clear_books_confirm),
+            confirmText = stringResource(R.string.clear),
             onDismiss = onClearAllDismiss,
             onConfirm = onClearAllConfirm,
         )
     }
     deleteNames?.let { names ->
-        ReadRecordConfirmationDialog(
+        NgConfirmationDialog(
+            title = stringResource(R.string.ng_delete_records),
             message = stringResource(R.string.read_record_delete_selected_confirm, names.size),
-            busy = deleting,
+            confirmText = stringResource(R.string.delete),
+            enabled = !deleting,
             onDismiss = { if (!deleting) deleteNames = null },
             onConfirm = {
                 onDeleteConfirm(names) {
@@ -260,23 +263,26 @@ private fun ReadRecordSortMenu(
                 NgExpandableActionMenuItem(
                     itemId = MENU_SORT_NAME,
                     titleRes = R.string.sort_by_name,
-                    iconRes = R.drawable.ic_sort,
+                    iconRes = R.drawable.ic_menu_tabler_sort_ascending_letters,
+                    reserveIndicatorSpace = true,
                     checked = sortMode == SORT_NAME,
                 ),
                 NgExpandableActionMenuItem(
                     itemId = MENU_SORT_DURATION,
                     titleRes = R.string.reading_time_sort,
-                    iconRes = R.drawable.ic_mingcute_time_line,
+                    iconRes = R.drawable.ic_menu_tabler_stopwatch,
+                    reserveIndicatorSpace = true,
                     checked = sortMode == SORT_READING_DURATION,
                 ),
                 NgExpandableActionMenuItem(
                     itemId = MENU_SORT_LAST_READ,
                     titleRes = R.string.last_read_time_sort,
-                    iconRes = R.drawable.ic_history,
+                    iconRes = R.drawable.ic_menu_tabler_history,
+                    reserveIndicatorSpace = true,
                     checked = sortMode == SORT_LAST_READ,
                 ),
             ),
-            width = 160.dp,
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
             offset = DpOffset(0.dp, 4.dp),
             onItemClick = { item ->
                 expanded = false
@@ -312,7 +318,8 @@ private fun ReadRecordMoreMenu(
                 NgExpandableActionMenuItem(
                     itemId = MENU_ENABLE_RECORD,
                     titleRes = R.string.enable_record,
-                    iconRes = R.drawable.ic_check_circle_outline,
+                    iconRes = R.drawable.ic_menu_tabler_circle_check,
+                    reserveIndicatorSpace = true,
                     checked = recordEnabled,
                 ),
                 NgExpandableActionMenuItem(
@@ -323,7 +330,7 @@ private fun ReadRecordMoreMenu(
                     danger = true,
                 ),
             ),
-            width = 148.dp,
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
             offset = DpOffset(0.dp, 4.dp),
             onItemClick = { item ->
                 expanded = false
@@ -356,7 +363,7 @@ private fun ReadRecordPanel(
             modifier = Modifier.fillMaxWidth(),
             role = NgMaterialRole.CONTENT,
             cornerRadius = NgTheme.shapes.mediumDp.dp,
-            style = NgGlassDefaults.neutralStyle(),
+            style = NgGlassDefaults.listPanelStyle(),
         ) {
             ReadRecordSummary(totalReadTime, recordCount, recordEnabled)
         }
@@ -365,7 +372,7 @@ private fun ReadRecordPanel(
             modifier = Modifier.fillMaxWidth().weight(1f),
             role = NgMaterialRole.CONTENT,
             cornerRadius = NgTheme.shapes.mediumDp.dp,
-            style = NgGlassDefaults.neutralStyle(),
+            style = NgGlassDefaults.listPanelStyle(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -427,7 +434,7 @@ private fun ReadRecordPanel(
                             ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            NgFileSelectionCheckbox(
+                            NgCheckbox(
                                 checked = allSelected,
                                 onCheckedChange = { onSelectAll() },
                                 enabled = items.isNotEmpty(),
@@ -605,9 +612,7 @@ private fun ReadRecordRow(
             Text(
                 text = item.record.bookName,
                 color = Color(NgTheme.colors.onSurface),
-                fontSize = 15.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.Medium,
+                style = NgContentTypography.compactListName,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -650,14 +655,14 @@ private fun ReadRecordRow(
                     Text(
                         text = stringResource(R.string.read_record_last_read, item.lastReadText),
                         color = Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.82f),
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         lineHeight = 15.sp,
                     )
                 }
             }
         }
         if (managing) {
-            NgFileSelectionCheckbox(
+            NgCheckbox(
                 checked = selected,
                 onCheckedChange = { onToggleSelection() },
                 modifier = Modifier.size(48.dp),
@@ -684,58 +689,6 @@ private fun ReadRecordMissingCover(bookName: String) {
             compact = true,
             coverContentDescription = bookName,
         )
-    }
-}
-
-@Composable
-private fun ReadRecordConfirmationDialog(
-    message: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-    busy: Boolean = false,
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        NgDialog(
-            title = stringResource(R.string.delete),
-            modifier = Modifier.padding(horizontal = 24.dp),
-            variant = NgDialogVariant.COMPACT_CONFIRMATION,
-            actions = {
-                NgButton(
-                    onClick = onDismiss,
-                    enabled = !busy,
-                    modifier = Modifier.width(80.dp).height(36.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    variant = NgButtonVariant.OUTLINE,
-                ) {
-                    Text(stringResource(R.string.cancel), fontSize = 14.sp, lineHeight = 20.sp)
-                }
-                NgButton(
-                    onClick = onConfirm,
-                    enabled = !busy,
-                    modifier = Modifier.width(80.dp).height(36.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    variant = NgButtonVariant.DANGER,
-                ) {
-                    Text(
-                        text = stringResource(R.string.delete),
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                    )
-                }
-            },
-        ) {
-            Text(
-                text = message,
-                modifier = Modifier.fillMaxWidth(),
-                color = Color(NgTheme.colors.onSurfaceVariant),
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
-            )
-        }
     }
 }
 

@@ -6,14 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,12 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,15 +49,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.data.entities.RssSource
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgCheckbox
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFormField
-import io.legado.app.ui.design.components.compose.NgFormFieldVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgGlassSurface
+import io.legado.app.ui.design.components.compose.NgInputDialogContent
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
 import io.legado.app.ui.design.components.compose.NgSearchBar
@@ -72,6 +71,8 @@ import io.legado.app.ui.design.components.compose.ngReorderAfterLongPress
 import io.legado.app.ui.design.components.compose.ngSlideSelect
 import io.legado.app.ui.design.components.compose.rememberNgLazyReorderState
 import io.legado.app.ui.design.components.compose.rememberNgLazySlideSelectState
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
+import io.legado.app.ui.design.components.compose.rememberNgOrderedItems
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.rss.RssEmptyState
 
@@ -219,43 +220,48 @@ private fun RssSourceManageTopBar(
                 NgExpandableActionMenuItem(
                     itemId = R.id.menu_add,
                     titleRes = R.string.add_rss_source,
-                    iconRes = R.drawable.ic_add
+                    iconRes = R.drawable.ic_menu_tabler_plus
                 )
             )
             add(
                 NgExpandableActionMenuItem(
                     itemId = FILTER_PARENT_ITEM_ID,
                     titleRes = R.string.screen,
-                    iconRes = R.drawable.ic_screen,
+                    iconRes = R.drawable.ic_menu_tabler_filter,
                     children = listOf(
                         NgExpandableActionMenuItem(
                             itemId = FILTER_ALL_ITEM_ID,
                             titleRes = R.string.all,
-                            iconRes = R.drawable.ic_select_all,
+                            iconRes = R.drawable.ic_menu_tabler_select_all,
+                            reserveIndicatorSpace = true,
                             checked = activeQuery.isBlank()
                         ),
                         NgExpandableActionMenuItem(
                             itemId = FILTER_ENABLED_ITEM_ID,
                             titleRes = R.string.enabled,
-                            iconRes = R.drawable.ic_check,
+                            iconRes = R.drawable.ic_menu_tabler_circle_check,
+                            reserveIndicatorSpace = true,
                             checked = activeQuery == enabledFilter
                         ),
                         NgExpandableActionMenuItem(
                             itemId = FILTER_DISABLED_ITEM_ID,
                             titleRes = R.string.disabled,
-                            iconRes = R.drawable.ic_block_outline,
+                            iconRes = R.drawable.ic_menu_tabler_ban,
+                            reserveIndicatorSpace = true,
                             checked = activeQuery == disabledFilter
                         ),
                         NgExpandableActionMenuItem(
                             itemId = FILTER_LOGIN_ITEM_ID,
                             titleRes = R.string.need_login,
-                            iconRes = R.drawable.ic_lock_outline,
+                            iconRes = R.drawable.ic_menu_tabler_lock,
+                            reserveIndicatorSpace = true,
                             checked = activeQuery == loginFilter
                         ),
                         NgExpandableActionMenuItem(
                             itemId = FILTER_NO_GROUP_ITEM_ID,
                             titleRes = R.string.no_group,
-                            iconRes = R.drawable.ic_clear,
+                            iconRes = R.drawable.ic_menu_tabler_folder_off,
+                            reserveIndicatorSpace = true,
                             checked = activeQuery == noGroupFilter
                         )
                     )
@@ -266,13 +272,14 @@ private fun RssSourceManageTopBar(
                     NgExpandableActionMenuItem(
                         itemId = GROUP_PARENT_ITEM_ID,
                         titleRes = R.string.group,
-                        iconRes = R.drawable.ic_groups,
+                        iconRes = R.drawable.ic_menu_tabler_folders,
                         children = groups.mapIndexed { index, group ->
                             NgExpandableActionMenuItem(
                                 itemId = GROUP_ITEM_ID_BASE + index,
                                 titleRes = 0,
                                 title = group,
-                                iconRes = R.drawable.ic_groups,
+                                iconRes = R.drawable.ic_menu_tabler_folder,
+                                reserveIndicatorSpace = true,
                                 checked = activeQuery == "$GROUP_QUERY_PREFIX$group"
                             )
                         }
@@ -283,27 +290,27 @@ private fun RssSourceManageTopBar(
                 NgExpandableActionMenuItem(
                     itemId = IMPORT_PARENT_ITEM_ID,
                     titleRes = R.string.import_rss_source,
-                    iconRes = R.drawable.ic_import,
+                    iconRes = R.drawable.ic_menu_tabler_file_import,
                     children = listOf(
                         NgExpandableActionMenuItem(
                             itemId = R.id.menu_import_local,
                             titleRes = R.string.import_local,
-                            iconRes = R.drawable.ic_folder_open
+                            iconRes = R.drawable.ic_menu_tabler_folder_open
                         ),
                         NgExpandableActionMenuItem(
                             itemId = R.id.menu_import_onLine,
                             titleRes = R.string.import_on_line,
-                            iconRes = R.drawable.ic_outline_cloud_24
+                            iconRes = R.drawable.ic_menu_tabler_cloud_download
                         ),
                         NgExpandableActionMenuItem(
                             itemId = R.id.menu_import_qr,
                             titleRes = R.string.import_by_qr_code,
-                            iconRes = R.drawable.ic_scan
+                            iconRes = R.drawable.ic_menu_tabler_qrcode
                         ),
                         NgExpandableActionMenuItem(
                             itemId = R.id.menu_import_default,
                             titleRes = R.string.import_default_rule,
-                            iconRes = R.drawable.ic_restore
+                            iconRes = R.drawable.ic_menu_tabler_restore
                         )
                     )
                 )
@@ -312,7 +319,7 @@ private fun RssSourceManageTopBar(
                 NgExpandableActionMenuItem(
                     itemId = R.id.menu_group_manage,
                     titleRes = R.string.group_manage,
-                    iconRes = R.drawable.ic_groups,
+                    iconRes = R.drawable.ic_menu_tabler_settings,
                     dividerBefore = true
                 )
             )
@@ -320,7 +327,7 @@ private fun RssSourceManageTopBar(
                 NgExpandableActionMenuItem(
                     itemId = R.id.menu_help,
                     titleRes = R.string.help,
-                    iconRes = R.drawable.ic_help
+                    iconRes = R.drawable.ic_menu_tabler_help
                 )
             )
         }
@@ -392,7 +399,8 @@ private fun RssSourceManageTopBar(
                     items = menuItems,
                     defaultExpandedItemIds = defaultExpandedItemIds,
                     variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
-                    width = 172.dp,
+                    minContentWidth = 136.dp,
+                    widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                     menuContainerColor = colorResource(R.color.ng_surface_card),
                     properties = PopupProperties(
                         focusable = true,
@@ -455,8 +463,7 @@ private fun RssSourceManagePanel(
     onAction: (RssSourceManageAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val sourceVersions = sources.map { System.identityHashCode(it) }
-    var orderedSources by remember(sourceVersions) { mutableStateOf(sources) }
+    var orderedSources by rememberNgOrderedItems(sources)
     val reorderState = rememberNgLazyReorderState(
         onMove = { from, to ->
             if (query.isBlank() && from in orderedSources.indices &&
@@ -487,33 +494,24 @@ private fun RssSourceManagePanel(
         }
     )
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 8.dp)
     ) {
         val headerHeight = 44.dp
         val dividerHeight = 0.6.dp
-        val bodyHeight = if (orderedSources.isEmpty()) {
-            132.dp
-        } else {
-            70.dp * orderedSources.size.toFloat() +
-                dividerHeight * (orderedSources.size - 1).coerceAtLeast(0).toFloat()
-        }
-        val panelHeight = minOf(maxHeight, headerHeight + dividerHeight + bodyHeight)
         NgGlassSurface(
-            modifier = Modifier.fillMaxWidth().height(panelHeight),
+            modifier = Modifier.fillMaxWidth(),
             role = NgMaterialRole.CONTENT,
             shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card)
-            ),
+            style = NgGlassDefaults.contentCardStyle(),
             liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(headerHeight)
+                    .heightIn(min = headerHeight)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -523,7 +521,7 @@ private fun RssSourceManagePanel(
                     color = Color(NgTheme.colors.onSurface),
                     fontSize = 15.sp,
                     lineHeight = 19.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -544,12 +542,12 @@ private fun RssSourceManagePanel(
             if (orderedSources.isEmpty()) {
                 RssEmptyState(
                     text = stringResource(R.string.empty),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.height(132.dp)
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1f, fill = false)
                         .ngSlideSelect(
                             state = slideSelectState,
                             enabled = orderedSources.isNotEmpty() &&
@@ -625,10 +623,10 @@ private fun RssSourceManageRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(70.dp),
+                .heightIn(min = 70.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            NgFileSelectionCheckbox(
+            NgCheckbox(
                 checked = selected,
                 onCheckedChange = {
                     onAction(RssSourceManageAction.SelectionChanged(source, it))
@@ -637,7 +635,7 @@ private fun RssSourceManageRow(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
+                    .heightIn(min = 70.dp)
                     .then(bodyDragModifier ?: Modifier),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -652,9 +650,7 @@ private fun RssSourceManageRow(
                     Text(
                         text = source.sourceName,
                         color = Color(NgTheme.colors.onSurface),
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = NgContentTypography.compactListName,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -663,6 +659,7 @@ private fun RssSourceManageRow(
                         modifier = Modifier.padding(top = 2.dp),
                         color = Color(NgTheme.colors.onSurfaceVariant),
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
                         lineHeight = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -692,6 +689,7 @@ private fun RssSourceManageRow(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+                if (!rememberNgMenuOpened(menuExpanded)) return@Box
                 NgExpandableActionMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
@@ -699,17 +697,17 @@ private fun RssSourceManageRow(
                         NgExpandableActionMenuItem(
                             R.id.menu_edit,
                             R.string.edit,
-                            R.drawable.ic_edit
+                            R.drawable.ic_menu_tabler_edit
                         ),
                         NgExpandableActionMenuItem(
                             R.id.menu_top,
                             R.string.to_top,
-                            R.drawable.ic_arrow_drop_up
+                            R.drawable.ic_menu_tabler_arrow_bar_to_up
                         ),
                         NgExpandableActionMenuItem(
                             R.id.menu_bottom,
                             R.string.to_bottom,
-                            R.drawable.ic_arrow_down
+                            R.drawable.ic_menu_tabler_arrow_bar_to_down
                         ),
                         NgExpandableActionMenuItem(
                             R.id.menu_del,
@@ -729,7 +727,7 @@ private fun RssSourceManageRow(
                             }
                         )
                     },
-                    width = 152.dp
+                    widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT
                 )
             }
             Spacer(Modifier.width(4.dp))
@@ -809,59 +807,28 @@ internal fun RssSourceTextDialog(
     onConfirm: (String) -> Unit
 ) {
     var value by remember(initialValue) { mutableStateOf(initialValue) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                NgFormField(
-                    label = title,
-                    value = value,
-                    onValueChange = { value = it },
-                    placeholder = placeholder ?: title,
-                    variant = NgFormFieldVariant.PLAIN_UNDERLINE
-                )
-                if (suggestions.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        suggestions.forEach { suggestion ->
-                            SourceFilterChip(suggestion) { value = it }
-                        }
+    NgActionDialogWindow(onDismiss) {
+        NgInputDialogContent(
+            title = title,
+            value = value,
+            onValueChange = { value = it },
+            placeholder = placeholder ?: stringResource(R.string.group_name),
+            onCancel = onDismiss,
+            onConfirm = { onConfirm(value) },
+        ) {
+            if (suggestions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    suggestions.forEach { suggestion ->
+                        SourceFilterChip(suggestion) { value = it }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(value) }) {
-                Text(stringResource(R.string.ok))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
-    )
-}
-
-@Composable
-internal fun RssSourceConfirmDialog(
-    title: String,
-    message: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text(stringResource(R.string.ok)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        }
-    )
+    }
 }

@@ -68,7 +68,7 @@ internal fun SearchDebugArticleScreen(
     val renderer = rememberDebugMarkdownRenderer(record.address)
     val sections = debugMarkdownSections(page?.text, renderer)
     val colors = NgTheme.colors
-    val cardColor = colorResource(R.color.ng_surface_card)
+    val cardColor = colorResource(R.color.ng_content_card_surface)
     val radius = NgTheme.shapes.mediumDp.dp
     NgFloatingTitleToolbar(
         title = stringResource(R.string.ai_search_debug_article),
@@ -109,7 +109,7 @@ internal fun SearchDebugArticleScreen(
                     color = Color(colors.onSurface),
                     fontSize = 22.sp,
                     lineHeight = 28.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                 )
                 SearchDebugSource(record.siteName, record.address)
                 Row(

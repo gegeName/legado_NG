@@ -18,6 +18,7 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.publishOnlineChapters
 import io.legado.app.help.book.ReaderSceneIllustrations
 import io.legado.app.help.book.ReaderScenePreferences
 import io.legado.app.help.book.ContentProcessor
@@ -155,7 +156,10 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
             }
             val hasExplicitPosition = bookmark != null || (index >= 0 && chapterPos >= 0)
             when {
-                book != null -> initBook(book, hasExplicitPosition, onBookBound)
+                book != null -> initBook(
+                    book, hasExplicitPosition, onBookBound,
+                    followReadAloud = !hasExplicitPosition && ReadBookActivity.isReadAloudReturn(intent)
+                )
                 else -> {
                     ReadBook.upMsg(context.getString(R.string.no_book))
                     AppLog.put("未找到书籍\nbookUrl:$bookUrl")
@@ -179,12 +183,18 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
         }
     }
 
-    private suspend fun initBook(book: Book, hasExplicitPosition: Boolean, onBookBound: ((String) -> Unit)?) {
+    private suspend fun initBook(
+        book: Book,
+        hasExplicitPosition: Boolean,
+        onBookBound: ((String) -> Unit)?,
+        followReadAloud: Boolean,
+    ) {
         readingRecordBookKey = book.bookUrl
         val startup = if (book.isEpub) io.legado.app.ui.book.read.epub.EpubStartupTiming("book-init") else null
         val isSameBook = ReadBook.book?.bookUrl == book.bookUrl
         if (isSameBook) {
-            ReadBook.upData(book)
+            // 播放器刚续章时，书架中的进度可能尚未写完。「原文」要继续使用实时章节。
+            ReadBook.upData(book, keepPlaybackPosition = followReadAloud)
         } else {
             ReadBook.resetData(book)
         }
@@ -366,15 +376,9 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
                 val oldBook = book.copy()
                 WebBook.getChapterListAwait(it, book, true)
                     .onSuccess { cList ->
-                        if (oldBook.bookUrl == book.bookUrl) {
-                            appDb.bookDao.update(book)
-                        } else {
-                            appDb.bookDao.replace(oldBook, book)
-                            BookHelp.updateCacheFolder(oldBook, book)
+                        if (!publishOnlineChapters(oldBook, book, cList)) {
+                            ReadBook.onChapterListUpdated(book)
                         }
-                        appDb.bookChapterDao.delByBook(oldBook.bookUrl)
-                        appDb.bookChapterDao.insert(*cList.toTypedArray())
-                        ReadBook.onChapterListUpdated(book)
                         prepareCatalogTitles()
                         return true
                     }.onFailure {
@@ -741,6 +745,17 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
     fun replaceRuleChanged(expectedBookUrl: String? = null) {
         executeReplaceRuleRefresh {
             replaceRuleChangedAwait(expectedBookUrl)
+        }
+    }
+
+    fun aiPurifyChanged(bookUrl: String, chapters: List<Int>) {
+        if (ReadBook.book?.bookUrl != bookUrl ||
+            chapters.none { it in (ReadBook.durChapterIndex - 1)..(ReadBook.durChapterIndex + 1) }
+        ) return
+        executeReplaceRuleRefresh {
+            if (ReadBook.book?.bookUrl == bookUrl) {
+                ReadBook.reloadContentForReplaceRuleChangedAwait(resetPageOffset = false)
+            }
         }
     }
 

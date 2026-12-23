@@ -165,8 +165,15 @@ object BookHelp {
     ) {
         try {
             withChapterCachePublication(book.bookUrl) {
-                val currentChapter = appDb.bookChapterDao.getChapterByUrl(book.bookUrl, bookChapter.url)
-                    ?: bookChapter
+                val stored = appDb.bookChapterDao.getChapterByUrl(book.bookUrl, bookChapter.url)
+                // A response started before a refresh must not fill a reused slot.
+                if (stored == null && appDb.bookChapterDao.getChapter(book.bookUrl, bookChapter.index) != null) {
+                    return@withChapterCachePublication
+                }
+                if (stored != null && !stored.isVolume && !stored.hasSameChapterAddress(bookChapter)) {
+                    return@withChapterCachePublication
+                }
+                val currentChapter = stored ?: bookChapter
                 saveText(book, currentChapter, content)
                 // Preserve the request's chapter object: cache queue completion still owns its index.
                 postEvent(EventBus.SAVE_CONTENT, Pair(book, currentChapter))
@@ -248,7 +255,15 @@ object BookHelp {
         book: Book,
         src: String,
         chapter: BookChapter? = null
-    ) = saveImageInternal(bookSource, book, src, chapter, strict = true)
+    ) {
+        if (book.isOnlineManga) {
+            withMangaImageLock(getImage(book, src)) {
+                saveImageInternal(bookSource, book, src, chapter, strict = true)
+            }
+        } else {
+            saveImageInternal(bookSource, book, src, chapter, strict = true)
+        }
+    }
 
     private suspend fun saveImageInternal(
         bookSource: BookSource?,
@@ -284,6 +299,37 @@ object BookHelp {
     @Synchronized
     fun writeImage(book: Book, src: String, bytes: ByteArray) {
         getImage(book, src).createFileIfNotExist().writeBytes(bytes)
+    }
+
+    private fun writeImageForCache(book: Book, src: String, bytes: ByteArray) {
+        writeImageForCache(getImage(book, src)) { it.writeBytes(bytes) }
+    }
+
+    internal fun writeImageForCache(file: File, write: (File) -> Unit) {
+        val parent = file.parentFile ?: throw IOException("无法创建图片缓存目录")
+        if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("无法创建图片缓存目录")
+        }
+        val temporary = File.createTempFile(".${file.name}.", ".tmp", parent)
+        try {
+            write(temporary)
+            if (getCachedBookImage(temporary) == null) {
+                throw IOException("图片下载后校验失败")
+            }
+            synchronized(this) {
+                if (getCachedBookImage(file) != null) return
+                // 同目录完成后才替换目标，失败的写入不会留下可被误认的半张图片。
+                if (!temporary.renameTo(file)) {
+                    // 部分文件系统不能直接覆盖已有文件，只移除已确认无效的单个图片。
+                    if (file.exists() && (!file.isFile || !file.delete())) {
+                        throw IOException("无法替换无效的图片缓存")
+                    }
+                    if (!temporary.renameTo(file)) throw IOException("无法保存图片缓存")
+                }
+            }
+        } finally {
+            temporary.delete()
+        }
     }
 
     @Synchronized

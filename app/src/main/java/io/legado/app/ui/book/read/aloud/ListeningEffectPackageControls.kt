@@ -68,10 +68,12 @@ import io.legado.app.help.config.NgPreparedThemeImport
 import io.legado.app.help.config.NgThemeImportAction
 import io.legado.app.help.config.NgThemePackageManager
 import io.legado.app.help.resource.LISTENING_EFFECT_RESOURCE_TYPE
-import io.legado.app.ui.design.components.NgDialogVariant
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
-import io.legado.app.ui.design.components.compose.NgPaneDialog
+import io.legado.app.ui.design.components.NgButtonVariant
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgConfirmationDialog
+import io.legado.app.ui.design.components.compose.NgContentTypography
+import io.legado.app.ui.design.components.compose.NgDialogPanel
+import io.legado.app.ui.design.components.compose.NgPanelAction
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.resource.ResourceCenterActivity
 import io.legado.app.ui.resource.ResourcePurpose
@@ -289,31 +291,26 @@ internal fun ListeningEffectPackageControls(
         )
     }
     deleting?.let { pack ->
-        NgPaneDialog(onDismissRequest = { deleting = null }) {
-            NgDialog(
-                title = stringResource(R.string.listening_effect_delete),
-                variant = NgDialogVariant.COMPACT_CONFIRMATION,
-                actions = {
-                    NgDialogTextActionButton(stringResource(R.string.cancel), { deleting = null }, secondary = true)
-                    NgDialogTextActionButton(stringResource(R.string.delete), danger = true, onClick = {
-                        deleting = null
-                        scope.launch {
-                            busy = true
-                            try {
-                                NgListeningEffectLibraryStore.removeAsync(context, pack)
-                                onLibraryChanged()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                context.toastOnUi(error.message ?: context.getString(R.string.listening_effect_delete_failed))
-                            } finally { busy = false }
-                        }
-                    })
-                },
-            ) {
-                Text(stringResource(R.string.listening_effect_delete_confirm, pack.name), fontSize = 14.sp)
-            }
-        }
+        NgConfirmationDialog(
+            title = stringResource(R.string.listening_effect_delete),
+            message = stringResource(R.string.listening_effect_delete_confirm, pack.name),
+            confirmText = stringResource(R.string.delete),
+            onDismiss = { deleting = null },
+            onConfirm = {
+                deleting = null
+                scope.launch {
+                    busy = true
+                    try {
+                        NgListeningEffectLibraryStore.removeAsync(context, pack)
+                        onLibraryChanged()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        context.toastOnUi(error.message ?: context.getString(R.string.listening_effect_delete_failed))
+                    } finally { busy = false }
+                }
+            },
+        )
     }
 }
 
@@ -371,7 +368,8 @@ private fun ListeningEffectPackageCard(
         Text(pack.name, modifier = Modifier.padding(top = 4.dp), fontSize = 13.sp, lineHeight = 17.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(colors.onSurface))
         if (selected) {
-            Text(stringResource(R.string.listening_effect_using), fontSize = 10.sp, lineHeight = 13.sp, color = Color(colors.primary))
+            Text(stringResource(R.string.listening_effect_using),
+                style = NgContentTypography.compactLabel, color = Color(colors.primary))
         }
     }
 }
@@ -388,13 +386,14 @@ private fun ListeningEffectImportDialog(pack: NgPreparedThemeImport, onDismiss: 
         NgThemeImportAction.REPLACE -> R.string.listening_effect_replace
         else -> R.string.listening_effect_import
     })
-    NgPaneDialog(onDismissRequest = onDismiss) {
-        NgDialog(
+    NgActionDialogWindow(onDismiss = onDismiss) {
+        NgDialogPanel(
             title = title,
-            actions = {
-                NgDialogTextActionButton(stringResource(R.string.cancel), onDismiss, secondary = true)
-                NgDialogTextActionButton(stringResource(R.string.ok), onConfirm)
-            },
+            actions = listOf(
+                NgPanelAction(stringResource(R.string.cancel), onDismiss),
+                NgPanelAction(stringResource(R.string.ok), onConfirm, variant = NgButtonVariant.PRIMARY),
+            ),
+            scrollBody = false,
         ) {
             val colors = NgTheme.colors
             val theme = pack.theme
@@ -430,7 +429,7 @@ private fun ListeningEffectImportDialog(pack: NgPreparedThemeImport, onDismiss: 
                             color = Color(colors.onSurface),
                             fontSize = 16.sp,
                             lineHeight = 22.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight(NgTheme.typography.contentNameWeight),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )

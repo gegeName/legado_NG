@@ -38,8 +38,6 @@ data class StoryboardScene(
     val segments: List<StoryboardSegment>,
     @SerializedName("context_text")
     val contextText: String = "",
-    @SerializedName("voice_assignments")
-    val voiceAssignments: List<StoryboardSceneVoiceAssignment> = emptyList()
 ) {
     val narrationCount: Int get() = segments.count { it.type == StoryboardSegmentType.NARRATION }
     val dialogueCount: Int get() = segments.count { it.type == StoryboardSegmentType.DIALOGUE }
@@ -88,7 +86,16 @@ data class StoryboardSegment(
     @SerializedName("emotion_intensity")
     val emotionIntensity: Float? = null,
     @SerializedName("expressive_confidence")
-    val expressiveConfidence: Float? = null
+    val expressiveConfidence: Float? = null,
+    @SerializedName("speakerAgeBand")
+    val speakerAgeBand: String? = null,
+    @SerializedName("voiceGenderHint")
+    val voiceGenderHint: String? = null,
+    /** 本次播放按原文位置解析的声龄，不回写人物资料。 */
+    @SerializedName("voiceStage")
+    val voiceStage: String? = null,
+    /** AI 明确标出的客串只在当前版本的本章内复用，不进入全书角色表或分镜文件。 */
+    @Transient val guestToken: String? = null,
 ) {
     object SpeakerGender {
         const val MALE = "male"
@@ -120,25 +127,6 @@ data class StoryboardSegment(
         const val UNKNOWN = "unknown"
     }
 }
-
-data class StoryboardSceneVoiceAssignment(
-    @SerializedName("engineId")
-    val engineId: String,
-    @SerializedName("catalogSignature")
-    val catalogSignature: String = "",
-    @SerializedName("targetType")
-    val targetType: String,
-    @SerializedName("targetId")
-    val targetId: Long,
-    @SerializedName("voiceId")
-    val voiceId: String? = null,
-    @SerializedName("decision")
-    val decision: String,
-    @SerializedName("confidence")
-    val confidence: Float = 0f,
-    @SerializedName("reason")
-    val reason: String? = null
-)
 
 data class StoryboardIdentityLink(
     @SerializedName("aliasName")

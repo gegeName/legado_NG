@@ -56,6 +56,7 @@ import io.legado.app.help.book.isVideo
 import io.legado.app.help.book.isType
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.BookshelfLayoutMode
+import io.legado.app.ui.design.components.compose.NgActionDialogTitle
 import io.legado.app.ui.design.components.compose.NgBookCover
 import io.legado.app.ui.design.components.compose.NgCoverMosaic
 import io.legado.app.ui.design.components.compose.NgCoverMosaicPresentationVariant
@@ -257,22 +258,13 @@ private fun BookshelfGroupFolderDialog(
     NgVisualOverlayDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier
-            .fillMaxWidth(0.92f)
+            .fillMaxWidth()
             .height(dialogHeight),
     ) {
-        Text(
-            text = folder.group.groupName,
-            color = Color(NgTheme.colors.onSurface),
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
+        NgActionDialogTitle(
+            title = folder.group.groupName,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(
-                start = 20.dp,
-                top = 18.dp,
-                end = 20.dp,
-                bottom = 8.dp,
-            ),
+            modifier = Modifier.padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 10.dp),
         )
         if (folder.books.isEmpty()) {
             BookshelfFolderEmptyState(
@@ -394,6 +386,7 @@ private fun BookshelfFolderGridBookItem(
                     color = Color.White,
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
+                    fontWeight = FontWeight(NgTheme.typography.contentNameWeight),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -412,6 +405,7 @@ private fun BookshelfFolderGridBookItem(
                 color = Color(NgTheme.colors.onSurface),
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
+                fontWeight = FontWeight(NgTheme.typography.contentNameWeight),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -459,7 +453,7 @@ private fun BookshelfFolderListBookItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(rowHeight)
+            .heightIn(min = rowHeight)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -482,7 +476,7 @@ private fun BookshelfFolderListBookItem(
                 color = Color(NgTheme.colors.onSurface),
                 fontSize = if (compact) 14.sp else 15.sp,
                 lineHeight = 19.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight(NgTheme.typography.contentNameWeight),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

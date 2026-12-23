@@ -27,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,8 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.legado.app.R
 import io.legado.app.help.config.NgManagedTheme
 import io.legado.app.help.config.NgEffectThemeStatus
@@ -72,30 +69,33 @@ import io.legado.app.help.config.NgPreparedThemeImport
 import io.legado.app.help.config.isBuiltIn
 import io.legado.app.help.config.md3.Md3ThemeImportDraft
 import io.legado.app.ui.design.components.NgButtonVariant
-import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.compose.NgActionBarButton
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgActionListDialog
+import io.legado.app.ui.design.components.compose.NgActionListRow
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgConfirmationDialog
+import io.legado.app.ui.design.components.compose.NgContentTypography
+import io.legado.app.ui.design.components.compose.NgDialogPanel
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgDialogDivider
-import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
-import io.legado.app.ui.design.components.compose.NgDialogValueRow
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingSearchToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarActionButton
 import io.legado.app.ui.design.components.compose.NgFormActionButton
 import io.legado.app.ui.design.components.compose.NgFormActionButtonAppearance
-import io.legado.app.ui.design.components.compose.NgFormField
-import io.legado.app.ui.design.components.compose.NgFormFieldVariant
+import io.legado.app.ui.design.components.compose.NgInputDialogContent
 import io.legado.app.ui.design.components.compose.NgLongDrawerHeader
+import io.legado.app.ui.design.components.compose.NgPanelAction
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
 import io.legado.app.ui.design.components.compose.NgSettingsCardSurface
 import io.legado.app.ui.design.components.compose.NgSlider
 import io.legado.app.ui.design.components.compose.NgSliderVariant
 import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
 import io.legado.app.ui.design.components.compose.NgSwipeToDelete
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.design.theme.NgThemeResolver
 import kotlin.math.roundToInt
@@ -314,15 +314,14 @@ internal fun ThemeManagerScreen(
         )
     }
     pendingDeleteTheme?.let { theme ->
-        if (theme.effect != null) {
-            EffectThemeDeleteDialog(theme.name,
-                activeThemeId == theme.id,
-                onDismiss = { pendingDeleteTheme = null }, onConfirm = {
-                    pendingDeleteTheme = null; onThemeDelete(theme)
-                })
-        } else NgThemeDeleteDialog(
-            themeName = theme.name,
-            onDismissRequest = { pendingDeleteTheme = null },
+        val message = stringResource(R.string.ng_theme_delete_message, theme.name)
+        NgConfirmationDialog(
+            title = stringResource(R.string.ng_delete_theme),
+            message = if (theme.effect != null && activeThemeId == theme.id) {
+                message + " " + stringResource(R.string.effect_theme_uninstall_current)
+            } else message,
+            confirmText = stringResource(R.string.delete),
+            onDismiss = { pendingDeleteTheme = null },
             onConfirm = {
                 pendingDeleteTheme = null
                 onThemeDelete(theme)
@@ -413,14 +412,16 @@ private fun NgThemeManagementCard(
                         .clickable(enabled = menuEnabled, role = Role.Button, onClick = menuState::onAnchorClick),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.MoreVert, stringResource(R.string.more), Modifier.size(22.dp), tint = secondaryText)
+                    Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.more), Modifier.size(20.dp), tint = secondaryText)
                 }
+                if (!rememberNgMenuOpened(menuState.expanded)) return@Box
                 NgExpandableActionMenu(
                     expanded = menuState.expanded, onDismissRequest = menuState::onDismissRequest,
                     items = menuItems,
                     variant = NgExpandableActionMenuVariant.DROPDOWN,
                     menuContainerColor = ngDrawerContentCardColor(),
                     properties = PopupProperties(focusable = true),
+                    widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                     onItemClick = { item ->
                         if (menuState.expanded) {
                             menuState.close()
@@ -450,20 +451,25 @@ internal fun appThemeMenuItems(
     val appliesEffect = hasEffect && !applyStatic
     val alreadyApplied = selected && (!hasEffect || appEffectEnabled == appliesEffect)
     if (!alreadyApplied) {
+        val checking = hasEffect && effectStatus == null
         add(NgExpandableActionMenuItem(
             itemId = if (applyStatic) THEME_CARD_APPLY_STATIC else THEME_CARD_APPLY,
             titleRes = when {
                 applyStatic -> R.string.effect_theme_apply_static
-                hasEffect && effectStatus == null -> R.string.effect_theme_checking
+                checking -> R.string.effect_theme_checking
                 else -> R.string.ng_theme_menu_apply
             },
-            iconRes = R.drawable.ic_bgm_menu_play,
+            iconRes = when {
+                applyStatic -> R.drawable.ic_menu_tabler_palette
+                checking -> R.drawable.ic_menu_tabler_clock
+                else -> R.drawable.ic_menu_tabler_check
+            },
             enabled = !appliesEffect || effectStatus?.canRun == true,
         ))
     }
-    add(NgExpandableActionMenuItem(THEME_CARD_EDIT, R.string.edit, R.drawable.ic_edit))
-    add(NgExpandableActionMenuItem(THEME_CARD_EXPORT, R.string.export, R.drawable.ic_export))
-    add(NgExpandableActionMenuItem(THEME_CARD_DELETE, R.string.delete, R.drawable.ic_bgm_menu_delete, danger = true))
+    add(NgExpandableActionMenuItem(THEME_CARD_EDIT, R.string.edit, R.drawable.ic_menu_tabler_edit))
+    add(NgExpandableActionMenuItem(THEME_CARD_EXPORT, R.string.export, R.drawable.ic_menu_tabler_file_export))
+    add(NgExpandableActionMenuItem(THEME_CARD_DELETE, R.string.delete, R.drawable.ic_book_info_delete, danger = true))
 }
 
 @Composable
@@ -482,17 +488,17 @@ private fun ThemeManagerTopBar(
             NgExpandableActionMenuItem(
                 itemId = THEME_ACTION_SAVE_CURRENT,
                 titleRes = R.string.ng_theme_save_current,
-                iconRes = R.drawable.ic_theme_menu_save,
+                iconRes = R.drawable.ic_menu_tabler_device_floppy,
             ),
             NgExpandableActionMenuItem(
                 itemId = THEME_ACTION_IMPORT_PACKAGE,
                 titleRes = R.string.ng_theme_import_package,
-                iconRes = R.drawable.ic_theme_menu_import,
+                iconRes = R.drawable.ic_menu_tabler_file_import,
             ),
             NgExpandableActionMenuItem(
                 itemId = THEME_ACTION_GET_MORE,
                 titleRes = R.string.ng_theme_get_themes,
-                iconRes = R.drawable.ic_theme_menu_download,
+                iconRes = R.drawable.ic_menu_tabler_download,
             ),
         )
     }
@@ -506,7 +512,7 @@ private fun ThemeManagerTopBar(
         Box {
             NgFloatingToolbarActionButton(
                 iconRes = R.drawable.ic_grid_menu,
-                iconSize = 24.dp,
+                iconSize = 20.dp,
                 contentDescription = stringResource(R.string.menu),
                 onClick = menuState::onAnchorClick,
             )
@@ -518,6 +524,7 @@ private fun ThemeManagerTopBar(
                 sideSlideEndMargin = 16.dp,
                 menuContainerColor = ngDrawerContentCardColor(),
                 properties = PopupProperties(focusable = true, clippingEnabled = false),
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                 onItemClick = { item ->
                     menuState.close()
                     when (item.itemId) {
@@ -682,7 +689,7 @@ private fun NgMd3ThemeImportPreviewSheet(
                     color = Color(snapshot.colors.onSurface),
                     fontSize = 20.sp,
                     lineHeight = 24.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                 )
                 Column(
                     modifier = Modifier
@@ -697,7 +704,7 @@ private fun NgMd3ThemeImportPreviewSheet(
                         color = Color(snapshot.colors.onSurface),
                         fontSize = 18.sp,
                         lineHeight = 22.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = NgContentTypography.nameWeight,
                     )
                     ThemeColorPreview(
                         lightColors = intArrayOf(light.primary, light.secondary, light.background),
@@ -759,38 +766,17 @@ private fun NgThemeNameDialog(
         }
         Unit
     }
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        NgDialog(
+    NgActionDialogWindow(onDismissRequest) {
+        NgInputDialogContent(
             title = stringResource(R.string.theme_name),
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .widthIn(max = 520.dp),
-            variant = NgDialogVariant.EDITOR,
-            actions = {
-                NgDialogTextActionButton(
-                    text = stringResource(R.string.cancel),
-                    onClick = onDismissRequest,
-                    secondary = true,
-                )
-                NgDialogTextActionButton(
-                    text = stringResource(R.string.ok),
-                    onClick = confirm,
-                )
-            },
-        ) {
-            NgFormField(
-                label = stringResource(R.string.theme_name),
-                value = name,
-                onValueChange = { name = it },
-                variant = NgFormFieldVariant.DIALOG_UNDERLINE,
-                autoFocus = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { confirm() }),
-            )
-        }
+            value = name,
+            onValueChange = { name = it },
+            onCancel = onDismissRequest,
+            onConfirm = confirm,
+            autoFocus = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { confirm() }),
+        )
     }
 }
 
@@ -802,36 +788,19 @@ private fun NgThemeBackgroundActionsDialog(
     onEditBlur: () -> Unit,
     onClear: () -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    NgActionListDialog(
+        title = stringResource(R.string.background_image),
+        onDismiss = onDismissRequest,
     ) {
-        NgDialog(
-            title = stringResource(R.string.background_image),
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .widthIn(max = 520.dp),
-            variant = NgDialogVariant.STANDARD,
-            actions = {},
-        ) {
-            NgDialogValueRow(
-                title = stringResource(R.string.select_image),
-                value = "",
-                onClick = onSelectImage,
-            )
-            NgDialogDivider()
-            NgDialogValueRow(
-                title = stringResource(R.string.background_image_blurring),
-                value = "",
-                onClick = onEditBlur,
-            )
-            if (hasImage) {
-                NgDialogDivider()
-                NgDialogValueRow(
-                    title = stringResource(R.string.clear),
-                    value = "",
-                    onClick = onClear,
-                )
+        item(key = "select") {
+            NgActionListRow(stringResource(R.string.select_image), onClick = onSelectImage)
+        }
+        item(key = "blur") {
+            NgActionListRow(stringResource(R.string.background_image_blurring), onClick = onEditBlur)
+        }
+        if (hasImage) {
+            item(key = "clear") {
+                NgActionListRow(stringResource(R.string.clear), onClick = onClear)
             }
         }
     }
@@ -844,27 +813,13 @@ private fun NgThemeBackgroundBlurDialog(
     onConfirm: (Int) -> Unit,
 ) {
     var value by remember(initialValue) { mutableStateOf(initialValue.coerceIn(0, 25)) }
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        NgDialog(
+    NgActionDialogWindow(onDismiss = onDismissRequest) {
+        NgDialogPanel(
             title = stringResource(R.string.background_image_blurring),
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .widthIn(max = 520.dp),
-            variant = NgDialogVariant.STANDARD,
-            actions = {
-                NgDialogTextActionButton(
-                    text = stringResource(R.string.cancel),
-                    onClick = onDismissRequest,
-                    secondary = true,
-                )
-                NgDialogTextActionButton(
-                    text = stringResource(R.string.ok),
-                    onClick = { onConfirm(value) },
-                )
-            },
+            actions = listOf(
+                NgPanelAction(stringResource(R.string.cancel), onDismissRequest),
+                NgPanelAction(stringResource(R.string.ok), { onConfirm(value) }, variant = NgButtonVariant.PRIMARY),
+            ),
         ) {
             Text(
                 text = value.toString(),
@@ -872,7 +827,7 @@ private fun NgThemeBackgroundBlurDialog(
                 color = Color(NgTheme.colors.onSurface),
                 fontSize = 17.sp,
                 lineHeight = 21.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Normal,
                 textAlign = TextAlign.Center,
             )
             NgSlider(
@@ -889,45 +844,6 @@ private fun NgThemeBackgroundBlurDialog(
                 color = Color(NgTheme.colors.onSurfaceVariant),
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun NgThemeDeleteDialog(
-    themeName: String,
-    onDismissRequest: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        NgDialog(
-            title = stringResource(R.string.delete),
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .widthIn(max = 520.dp),
-            variant = NgDialogVariant.CLASSIC_CONFIRMATION,
-            actions = {
-                NgDialogTextActionButton(
-                    text = stringResource(R.string.no),
-                    onClick = onDismissRequest,
-                    secondary = true,
-                )
-                NgDialogTextActionButton(
-                    text = stringResource(R.string.yes),
-                    onClick = onConfirm,
-                    danger = true,
-                )
-            },
-        ) {
-            Text(
-                text = stringResource(R.string.ng_theme_delete_message, themeName),
-                color = Color(NgTheme.colors.onSurfaceVariant),
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
             )
         }
     }

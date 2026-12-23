@@ -54,7 +54,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import com.dirror.lyricviewx.LyricViewX
 import com.dirror.lyricviewx.OnPlayClickListener
 import io.legado.app.R
@@ -73,10 +72,10 @@ import io.legado.app.ui.book.read.aloud.ReadAloudEffectPackageBackground
 import io.legado.app.ui.book.read.aloud.ReadAloudFireMotionBackground
 import io.legado.app.ui.book.read.aloud.ReadAloudFluidMotionBackground
 import io.legado.app.ui.book.read.aloud.ReadAloudProgressSlider
-import io.legado.app.ui.design.components.NgButtonVariant
-import io.legado.app.ui.design.components.NgDialogVariant
-import io.legado.app.ui.design.components.compose.NgButton
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgMessageContent
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.isNightMode
@@ -345,7 +344,7 @@ private fun AudioCoverPage(
                 color = Color(NgTheme.colors.onSurface),
                 fontSize = 20.sp,
                 lineHeight = 25.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -558,7 +557,7 @@ private fun AudioQuickActions(
                             painter = painterResource(item.iconRes),
                             contentDescription = item.label,
                             tint = Color(NgTheme.colors.onSurface).copy(alpha = 0.78f),
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(if (item.iconRes == R.drawable.ic_more_horiz) 20.dp else 21.dp),
                         )
                     }
                 }
@@ -712,7 +711,7 @@ private fun AudioDockAction(
             text = label,
             modifier = Modifier.padding(start = 4.dp),
             color = Color(NgTheme.colors.onSurface).copy(alpha = 0.78f),
-            fontSize = 10.sp,
+            style = NgContentTypography.smallSummary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -837,38 +836,15 @@ private fun AudioExitConfirmationDialog(
         if (isNightMode) playerSnapshot else ListeningCoverTheme.drawerSnapshot(playerSnapshot)
     }
     NgAppTheme(snapshot = dialogSnapshot, updateSystemBars = false) {
-        Dialog(onDismissRequest = onDismiss) {
-            NgDialog(
+        NgActionDialogWindow(onDismiss = onDismiss) {
+            NgMessageContent(
                 title = stringResource(R.string.add_to_bookshelf),
-                variant = NgDialogVariant.CONFIRMATION,
-                actions = {
-                    NgButton(
-                        onClick = onDiscard,
-                        modifier = Modifier
-                            .width(84.dp)
-                            .height(42.dp),
-                        variant = NgButtonVariant.OUTLINE,
-                    ) {
-                        Text(stringResource(R.string.no), fontSize = 15.sp)
-                    }
-                    NgButton(
-                        onClick = onAddToShelf,
-                        modifier = Modifier
-                            .width(84.dp)
-                            .height(42.dp),
-                    ) {
-                        Text(stringResource(R.string.ok), fontSize = 15.sp)
-                    }
-                },
-            ) {
-                Text(
-                    text = stringResource(R.string.check_add_bookshelf, bookName),
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color(NgTheme.colors.onSurfaceVariant),
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp,
-                )
-            }
+                message = stringResource(R.string.check_add_bookshelf, bookName),
+                confirmText = stringResource(R.string.ok),
+                onConfirm = onAddToShelf,
+                cancelText = stringResource(R.string.no),
+                onCancel = onDiscard,
+            )
         }
     }
 }

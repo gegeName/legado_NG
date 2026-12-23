@@ -250,7 +250,7 @@ abstract class BaseReadBookActivity :
         ReadBook.book?.let { book ->
             var startText by mutableStateOf((book.durChapterIndex + 1).toString())
             var endText by mutableStateOf(book.totalChapterNum.toString())
-            showReadComposeDialog(this, marginDp = 28) { dismiss ->
+            showReadComposeDialog(this) { dismiss ->
                 ReadOfflineCacheDialogContent(
                     title = getString(R.string.offline_cache),
                     startLabel = getString(R.string.start_chapter),
@@ -266,7 +266,7 @@ abstract class BaseReadBookActivity :
                         val start = startText.toIntOrNull() ?: 0
                         val end = endText.toIntOrNull() ?: book.totalChapterNum
                         dismiss()
-                        CacheBook.start(this@BaseReadBookActivity, book, start - 1, end - 1)
+                        CacheBook.startManual(this@BaseReadBookActivity, book, start - 1, end - 1)
                     },
                 )
             }
@@ -275,7 +275,7 @@ abstract class BaseReadBookActivity :
 
     fun showCharsetConfig() {
         var charset by mutableStateOf(ReadBook.book?.charset.orEmpty())
-        showReadComposeDialog(this, marginDp = 28) { dismiss ->
+        showReadComposeDialog(this) { dismiss ->
             ReadCharsetDialogContent(
                 title = getString(R.string.set_charset),
                 value = charset,

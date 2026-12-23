@@ -7,14 +7,17 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import io.legado.app.help.pet.PetPluginStore
+import io.legado.app.ui.design.components.compose.NG_ACTION_DIALOG_MARGIN_DP
+import io.legado.app.ui.design.components.compose.NgSingleChoiceDialogContent
+import io.legado.app.ui.design.components.compose.NgSingleChoiceOption
+import io.legado.app.ui.design.components.compose.ngDeleteMessage
+import io.legado.app.ui.design.components.compose.showNgConfirmationDialog
 import io.legado.app.ui.pet.PetManagerActivity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
-import android.view.ViewGroup
 import android.view.Window
 import android.widget.Toast
 import androidx.activity.ComponentDialog
@@ -793,28 +796,26 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     }
 
     private fun showOperationPermissionDialog() {
-        val modes = AiOperationPermissionMode.entries.toTypedArray()
         val dialog = ComponentDialog(requireContext())
         val composeView = androidx.compose.ui.platform.ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 NgAppTheme(updateSystemBars = false) {
-                    AiOperationPermissionDialogContent(
+                    NgSingleChoiceDialogContent(
                         title = getString(R.string.ai_operation_permission),
-                        options = modes.map { mode ->
-                            AiOperationPermissionOptionUiModel(
-                                title = operationPermissionModeTitle(mode),
+                        options = AiOperationPermissionMode.entries.map { mode ->
+                            NgSingleChoiceOption(
+                                label = operationPermissionModeTitle(mode),
+                                value = mode,
                                 summary = operationPermissionModeSummary(mode),
-                                selected = AiConfig.operationPermissionMode == mode,
                             )
                         },
-                        onSelect = { index ->
-                            modes.getOrNull(index)?.let { mode ->
-                                AiConfig.operationPermissionMode = mode
-                                dialog.dismiss()
-                                refreshMain()
-                                refreshModelSettings()
-                            }
+                        selectedValue = AiConfig.operationPermissionMode,
+                        onSelected = { mode ->
+                            AiConfig.operationPermissionMode = mode
+                            dialog.dismiss()
+                            refreshMain()
+                            refreshModelSettings()
                         },
                     )
                 }
@@ -822,7 +823,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         }
         dialog.setContentView(composeView)
         dialog.show()
-        dialog.applyNgWindow()
+        dialog.applyNgWindow(marginDp = NG_ACTION_DIALOG_MARGIN_DP)
     }
 
     private fun operationPermissionModeTitle(mode: AiOperationPermissionMode): String {
@@ -941,15 +942,15 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             }
             dialog.setContentView(composeView)
             dialog.show()
-            dialog.applyNgWindow()
+            dialog.applyNgWindow(marginDp = NG_ACTION_DIALOG_MARGIN_DP)
         }
     }
 
     private fun confirmClearAiMemory(parentDialog: Dialog) {
-        showAiClassicDialog(
+        requireContext().showNgConfirmationDialog(
             title = getString(R.string.ai_memory_clear),
             message = getString(R.string.ai_memory_clear_confirm),
-            cancelText = getString(R.string.no),
+            confirmText = getString(R.string.clear),
             onConfirm = {
                 viewLifecycleOwner.lifecycleScope.launch {
                     withContext(Dispatchers.IO) {
@@ -1951,10 +1952,10 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         val model = provider.models.firstOrNull {
             it.safeId() == modelId && it.manualModelEndpoint == configurationKey
         } ?: return
-        showAiClassicDialog(
+        requireContext().showNgConfirmationDialog(
             title = getString(R.string.ai_delete_model),
             message = getString(R.string.ai_delete_model_message, model.displayName()),
-            cancelText = getString(android.R.string.cancel),
+            confirmText = getString(R.string.delete),
             dismissBeforeConfirm = true,
             onConfirm = {
                 if (AiProviderStore.removeManualModel(provider.id, modelId, configurationKey)) {
@@ -2037,27 +2038,10 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
 
     private fun handlePurifySettingsAction(action: AiPurifySettingsAction) {
         when (action) {
-            is AiPurifySettingsAction.ParagraphAutoApplyChanged -> {
-                AiConfig.purifyAutoApply = action.enabled
+            is AiPurifySettingsAction.PreviewBeforeApplyChanged -> {
+                AiConfig.purifyPreviewBeforeApply = action.enabled
                 refreshPurifySettings()
-                refreshMain()
                 refreshModelSettings()
-            }
-            is AiPurifySettingsAction.ParagraphInterceptChanged -> {
-                AiConfig.purifyExceptionIntercept = action.enabled
-                refreshPurifySettings()
-                refreshMain()
-            }
-            is AiPurifySettingsAction.ChapterAutoApplyChanged -> {
-                AiConfig.purifyChapterAutoApply = action.enabled
-                refreshPurifySettings()
-                refreshMain()
-                refreshModelSettings()
-            }
-            is AiPurifySettingsAction.ChapterInterceptChanged -> {
-                AiConfig.purifyChapterExceptionIntercept = action.enabled
-                refreshPurifySettings()
-                refreshMain()
             }
             is AiPurifySettingsAction.ChapterRuleTypeChanged -> {
                 when (action.type) {
@@ -2250,6 +2234,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                             NgStatusTagSpec(
                                 text = getString(R.string.ai_prompt_custom),
                                 variant = NgStatusTagVariant.SUCCESS,
+                                highContrastTextAtNight = true,
                                 style = NgStatusTagStyle.COMPACT,
                             )
                         )
@@ -2410,7 +2395,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         }
         dialog.setContentView(composeView)
         dialog.show()
-        dialog.applyNgWindow()
+        dialog.applyNgWindow(marginDp = NG_ACTION_DIALOG_MARGIN_DP)
     }
 
     private fun showAiClassicDialog(
@@ -2449,7 +2434,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         dialog.setContentView(composeView)
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
-        dialog.applyNgWindow()
+        dialog.applyNgWindow(marginDp = NG_ACTION_DIALOG_MARGIN_DP)
     }
 
     private fun importSkillFromUri(uri: Uri) {
@@ -2548,11 +2533,10 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                 .show()
             return
         }
-        showAiClassicDialog(
+        requireContext().showNgConfirmationDialog(
             title = getString(R.string.ai_skill_delete_title),
             message = getString(R.string.ai_skill_delete_message, skill.name),
-            cancelText = getString(android.R.string.cancel),
-            confirmText = getString(android.R.string.ok),
+            confirmText = getString(R.string.delete),
             onConfirm = {
                 if (AiSkillRegistry.deleteSkill(skill.id)) {
                     Toast.makeText(requireContext(), R.string.ai_skill_delete_done, Toast.LENGTH_SHORT)
@@ -2565,13 +2549,8 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
 
     private fun refreshPurifySettings() {
         purifySettingsScreenState = AiPurifySettingsScreenState(
-            paragraphAutoApply = AiConfig.purifyAutoApply,
-            paragraphAutoApplySummary = purifyAutoApplySummary(AiConfig.purifyAutoApply),
-            paragraphIntercept = AiConfig.purifyExceptionIntercept,
+            previewBeforeApply = AiConfig.purifyPreviewBeforeApply,
             paragraphLimit = AiConfig.purifyParagraphLimit.toString(),
-            chapterAutoApply = AiConfig.purifyChapterAutoApply,
-            chapterAutoApplySummary = purifyAutoApplySummary(AiConfig.purifyChapterAutoApply),
-            chapterIntercept = AiConfig.purifyChapterExceptionIntercept,
             chapterRuleTypo = AiConfig.purifyChapterRuleTypo,
             chapterRuleNoise = AiConfig.purifyChapterRuleNoise,
             chapterRuleAd = AiConfig.purifyChapterRuleAd,
@@ -2579,15 +2558,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             chapterRetryCount = AiConfig.purifyChapterRetryCount.toString(),
             chapterSegmentLimit = AiConfig.purifyChapterSegmentLimit.toString(),
             chapterSampleLimit = AiConfig.purifyChapterSampleLimit.toString(),
-        )
-    }
-    private fun purifyAutoApplySummary(enabled: Boolean): String {
-        return getString(
-            if (enabled) {
-                R.string.ai_purify_auto_apply_summary_on
-            } else {
-                R.string.ai_purify_auto_apply_summary_off
-            }
         )
     }
 
@@ -2607,14 +2577,8 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             assistantModel?.let { it.provider.assistantContextWindowLimit(it.model) },
         )
         val purifySettingsSummary = getString(
-            R.string.ai_purify_settings_summary,
-            getString(if (AiConfig.purifyAutoApply) R.string.enabled else R.string.disabled),
-            getString(if (AiConfig.purifyChapterAutoApply) R.string.enabled else R.string.disabled),
-            AiConfig.purifyParagraphLimit.toString(),
-            AiConfig.purifyChapterSegmentLimit.toString(),
-            AiConfig.purifyChapterSampleLimit.toString(),
-            AiConfig.purifyChapterConcurrencyLimit.toString(),
-            AiConfig.purifyChapterRetryCount.toString(),
+            if (AiConfig.purifyPreviewBeforeApply) R.string.ai_purify_preview_before_apply
+            else R.string.ai_purify_mode_auto,
         )
         purifyModelSettingsScreenState = AiPurifyModelSettingsScreenState(
             modelSummary = context.builtinFeatureModelSummary(AiBuiltinFeature.PURIFY, providers),
@@ -2987,13 +2951,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         dialog.setCanceledOnTouchOutside(true)
         val trace = AiScaleDialogTrace.start(traceName, dialog.window, composeView)
         trace?.snapshot("before_window_config")
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(
-                (resources.displayMetrics.widthPixels * 0.9f).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
+        dialog.applyNgWindow(marginDp = NG_ACTION_DIALOG_MARGIN_DP)
         trace?.snapshot("before_show")
         dialog.show()
         trace?.snapshot("show_returned")
@@ -3260,10 +3218,10 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             onCancel()
             return
         }
-        showAiClassicDialog(
+        requireContext().showNgConfirmationDialog(
             title = getString(R.string.ai_delete_provider),
-            message = getString(R.string.sure_del_any, provider.name),
-            cancelText = getString(android.R.string.cancel),
+            message = requireContext().ngDeleteMessage(provider.name),
+            confirmText = getString(R.string.delete),
             dismissBeforeConfirm = true,
             onCancel = onCancel,
             onConfirm = {

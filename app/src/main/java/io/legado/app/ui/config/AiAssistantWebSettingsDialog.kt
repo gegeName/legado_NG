@@ -55,6 +55,7 @@ import io.legado.app.help.ai.AiExternalSearchStore
 import io.legado.app.help.ai.AiWebRoutingMode
 import io.legado.app.ui.design.components.NgStatusTagSpec
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
 import io.legado.app.ui.design.components.compose.NgFloatingTabBar
 import io.legado.app.ui.design.components.compose.NgFloatingTabBarVariant
@@ -67,7 +68,7 @@ import io.legado.app.ui.design.components.compose.NgLongDrawerHeader
 import io.legado.app.ui.design.components.compose.NgStatusTag
 import io.legado.app.ui.design.components.compose.NgSwitchControl
 import io.legado.app.ui.design.components.compose.NgSwitchControlVariant
-import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
+import io.legado.app.ui.design.components.compose.ngContentCardColor
 import io.legado.app.ui.design.components.compose.ngDrawerPrimaryTextColor
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.theme.NgTheme
@@ -329,7 +330,7 @@ private fun AssistantWebServiceCard(
     onClick: () -> Unit,
 ) {
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ngDrawerContentCardColor()),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ngContentCardColor()),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
@@ -343,9 +344,7 @@ private fun AssistantWebServiceCard(
                 Text(
                     text = service.displayName,
                     color = ngDrawerPrimaryTextColor(colorResource(R.color.ng_on_surface)),
-                    fontSize = 16.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = NgContentTypography.cardName,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     tags.forEach { NgStatusTag(it) }

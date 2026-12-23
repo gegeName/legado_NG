@@ -9,7 +9,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.lifecycleScope
 import io.legado.app.R
-import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
@@ -20,8 +19,10 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.Bookmark
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
+import io.legado.app.help.book.cachedMangaChapterFiles
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isLocalTxt
+import io.legado.app.help.book.isOnlineManga
 import io.legado.app.help.book.isVideo
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.exoplayer.AudioDownloadCache
@@ -29,7 +30,8 @@ import io.legado.app.model.ReadBook
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.about.NetworkLogDialog
 import io.legado.app.ui.book.bookmark.BookmarkDialog
-import io.legado.app.ui.book.toc.rule.TxtTocRuleDialog
+import io.legado.app.ui.book.toc.rule.TxtTocRuleResult
+import io.legado.app.ui.design.components.compose.NgActionMenuHostBinding
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.utils.SelectDirectoryContract
@@ -40,6 +42,7 @@ import io.legado.app.utils.viewbindingdelegate.viewBinding
 import kotlinx.coroutines.Dispatchers.Default
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
@@ -53,15 +56,22 @@ internal fun TocUiState.withBookSnapshot(book: Book): TocUiState = copy(
 )
 
 /** 目录／书签。页面渲染使用 Compose，业务协议沿用原实现。 */
-class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(
+class TocActivity : VMBaseActivity<NgActionMenuHostBinding, TocViewModel>(
     toolBarTheme = Theme.Dark,
-), TxtTocRuleDialog.CallBack {
+) {
 
-    override val binding by viewBinding(ComposeActivityBinding::inflate)
+    override val binding by viewBinding(NgActionMenuHostBinding::inflate)
     override val viewModel by viewModels<TocViewModel>()
     override val bindNgToolbarMenu: Boolean = false
 
     private val waitDialog by lazy { WaitDialog(this) }
+    private val tocRuleActivity = registerForActivityResult(TxtTocRuleResult()) { selection ->
+        val book = viewModel.bookData.value ?: return@registerForActivityResult
+        if (selection != null && selection.matches(book)) {
+            book.tocUrl = selection.regex
+            upBookAndToc(book)
+        }
+    }
     private val exportDir = registerForActivityResult(SelectDirectoryContract()) {
         it.uri?.let { uri ->
             when (it.requestCode) {
@@ -92,7 +102,7 @@ class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(
         binding.composeView.setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed,
         )
-        binding.composeView.setContent {
+        binding.setContent {
             NgAppTheme {
                 TocScreen(state = uiState.copy(reversing = viewModel.isReversing), onEvent = ::handleUiEvent)
             }
@@ -249,11 +259,14 @@ class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(
         }
     }
 
-    private fun loadCachedFiles(book: Book) {
+    private fun loadCachedFiles(book: Book, delayed: Boolean = false) {
         cacheJob?.cancel()
         cacheJob = lifecycleScope.launch {
+            if (delayed) delay(200)
             val cacheFiles = withContext(IO) {
-                if (book.isAudio) {
+                if (book.isOnlineManga) {
+                    cachedMangaChapterFiles(book)
+                } else if (book.isAudio) {
                     appDb.bookSourceDao.getBookSource(book.origin)?.let {
                         AudioDownloadCache.getCachedChapterFileNames(it, book)
                     }.orEmpty()
@@ -269,9 +282,7 @@ class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(
 
     private fun handleMenuAction(action: TocMenuAction) {
         when (action) {
-            TocMenuAction.TocRegex -> showDialogFragment(
-                TxtTocRuleDialog(viewModel.bookData.value?.tocUrl),
-            )
+            TocMenuAction.TocRegex -> viewModel.bookData.value?.let { tocRuleActivity.launch(it) }
             TocMenuAction.SplitLongChapter -> toggleSplitLongChapter()
             TocMenuAction.ReverseToc -> reverseToc()
             TocMenuAction.UseReplace -> {
@@ -307,13 +318,6 @@ class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(
 
     private fun reverseToc() {
         viewModel.reverseToc()
-    }
-
-    override fun onTocRegexDialogResult(tocRegex: String) {
-        viewModel.bookData.value?.let { book ->
-            book.tocUrl = tocRegex
-            upBookAndToc(book)
-        }
     }
 
     private fun upBookAndToc(book: Book) {
@@ -389,8 +393,18 @@ class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(
 
     override fun observeLiveBus() {
         super.observeLiveBus()
+        observeEvent<String>(EventBus.UP_DOWNLOAD) { bookUrl ->
+            val book = viewModel.bookData.value ?: return@observeEvent
+            if (book.isOnlineManga && (bookUrl.isEmpty() || book.bookUrl == bookUrl)) {
+                loadCachedFiles(book, delayed = true)
+            }
+        }
         observeEvent<Pair<Book, BookChapter>>(EventBus.SAVE_CONTENT) { (book, chapter) ->
-            if (viewModel.bookData.value?.bookUrl == book.bookUrl) {
+            val current = viewModel.bookData.value ?: return@observeEvent
+            if (current.bookUrl != book.bookUrl) return@observeEvent
+            if (current.isOnlineManga) {
+                loadCachedFiles(current, delayed = true)
+            } else {
                 uiState = uiState.copy(
                     cachedFileNames = uiState.cachedFileNames + chapter.getFileName(),
                 )

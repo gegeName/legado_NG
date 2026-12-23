@@ -56,15 +56,17 @@ import io.legado.app.help.ai.AiExternalSearchDebugResult
 import io.legado.app.help.ai.AiExternalSearchHit
 import io.legado.app.help.ai.AiExternalSearchService
 import io.legado.app.help.ai.AiExternalSearchTool
+import io.legado.app.ui.design.components.NgButtonVariant
 import io.legado.app.ui.design.components.NgStatusTagVariant
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgContentTypography
+import io.legado.app.ui.design.components.compose.NgDialogPanel
 import io.legado.app.ui.design.components.compose.NgFloatingTitleToolbar
 import io.legado.app.ui.design.components.compose.NgFormActionButton
 import io.legado.app.ui.design.components.compose.NgFormActionButtonAppearance
 import io.legado.app.ui.design.components.compose.NgFormControlGroup
 import io.legado.app.ui.design.components.compose.NgFormPanel
-import io.legado.app.ui.design.components.compose.NgPaneDialog
+import io.legado.app.ui.design.components.compose.NgPanelAction
 import io.legado.app.ui.design.components.compose.NgStatusTag
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.openUrl
@@ -231,9 +233,7 @@ private fun DebugSearchResults(
                         text = searchDebugHitTitle(hit),
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                         color = Color(NgTheme.colors.primary),
-                        fontWeight = FontWeight(650),
-                        fontSize = 16.5.sp,
-                        lineHeight = 22.sp,
+                        style = NgContentTypography.headerName,
                     )
                     if (hit.snippet.isNotBlank()) {
                         Text(
@@ -296,14 +296,14 @@ private fun searchDebugHitTitle(hit: AiExternalSearchHit): String =
 @Composable
 private fun SearchDebugHitSummaryDialog(hit: AiExternalSearchHit, onDismiss: () -> Unit) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
-    NgPaneDialog(onDismissRequest = onDismiss) {
-        NgDialog(
+    NgActionDialogWindow(onDismiss = onDismiss) {
+        NgDialogPanel(
             title = searchDebugHitTitle(hit),
             modifier = Modifier.heightIn(max = maxHeight),
-            titleFontSize = 18.sp,
-            actions = {
-                NgDialogTextActionButton(text = stringResource(R.string.close), onClick = onDismiss)
-            },
+            actions = listOf(
+                NgPanelAction(stringResource(R.string.close), onDismiss, variant = NgButtonVariant.PRIMARY),
+            ),
+            scrollBody = false,
         ) {
             Text(
                 text = hit.summary.ifBlank { hit.snippet.ifBlank { stringResource(R.string.ai_search_debug_no_summary) } },
@@ -359,9 +359,8 @@ private fun FetchHistory(
                                     })
                                 },
                             modifier = Modifier.weight(1f),
-                            fontWeight = FontWeight.Bold,
+                            style = NgContentTypography.headerName,
                             color = Color(NgTheme.colors.onSurface),
-                            fontSize = 16.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -452,6 +451,7 @@ internal fun SearchDebugFetchTags(result: AiExternalSearchDebugResult<*>?) {
         NgStatusTag(
             text = stringResource(if (success) R.string.ai_search_test_success else R.string.ai_search_debug_failed),
             variant = if (success) NgStatusTagVariant.SUCCESS else NgStatusTagVariant.ERROR,
+            highContrastTextAtNight = true,
         )
     }
 }

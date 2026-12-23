@@ -50,22 +50,20 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import io.legado.app.R
-import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.NgStatusTagStyle
 import io.legado.app.ui.design.components.NgStatusTagVariant
 import io.legado.app.ui.design.components.compose.NgActionChip
+import io.legado.app.ui.design.components.compose.NgActionListDialog
+import io.legado.app.ui.design.components.compose.NgActionListRow
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgFormFieldGroup
 import io.legado.app.ui.design.components.compose.NgFormPanel
@@ -162,40 +160,13 @@ private fun DebugExploreSelectorDialog(
     onDismiss: () -> Unit,
     onSelected: (String, String) -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        NgDialog(
-            title = "选择发现",
-            variant = NgDialogVariant.LONG_CONTENT,
-            actions = {
-                NgDialogTextActionButton(
-                    text = stringResource(R.string.cancel),
-                    onClick = onDismiss,
-                )
-            },
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp),
-            ) {
-                itemsIndexed(options) { _, (title, url) ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable { onSelected(title, url) }
-                            .padding(horizontal = 4.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text(
-                            text = title,
-                            color = Color(NgTheme.colors.onSurface),
-                            fontSize = 16.sp,
-                            lineHeight = 21.sp,
-                        )
-                    }
-                }
-            }
+    NgActionListDialog(
+        title = "选择发现",
+        onDismiss = onDismiss,
+        showCancel = true,
+    ) {
+        itemsIndexed(options, key = { index, option -> "$index:${option.first}" }) { _, (title, url) ->
+            NgActionListRow(title) { onSelected(title, url) }
         }
     }
 }
@@ -241,6 +212,7 @@ private fun BookSourceDebugTopBar(
                 expanded = menuState.expanded,
                 onDismissRequest = menuState::onDismissRequest,
                 items = bookSourceDebugMenuItems(),
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                 onItemClick = { item ->
                     menuState.close()
                     onAction(item.itemId)
@@ -256,44 +228,44 @@ private fun bookSourceDebugMenuItems(): List<NgExpandableActionMenuItem> {
         NgExpandableActionMenuItem(
             R.id.menu_scan,
             R.string.scan_qr_code,
-            R.drawable.ic_scan,
+            R.drawable.ic_menu_tabler_scan,
         ),
         NgExpandableActionMenuItem(
             R.id.menu_search_src,
             R.string.search_src,
-            R.drawable.ic_code,
+            R.drawable.ic_menu_tabler_file_code,
             dividerBefore = true,
         ),
         NgExpandableActionMenuItem(
             R.id.menu_book_src,
             R.string.boo_src,
-            R.drawable.ic_code,
+            R.drawable.ic_menu_tabler_book_2,
         ),
         NgExpandableActionMenuItem(
             R.id.menu_toc_src,
             R.string.toc_src,
-            R.drawable.ic_code,
+            R.drawable.ic_menu_tabler_list_details,
         ),
         NgExpandableActionMenuItem(
             R.id.menu_content_src,
             R.string.content_src,
-            R.drawable.ic_code,
+            R.drawable.ic_menu_tabler_file_text_code,
         ),
         NgExpandableActionMenuItem(
             R.id.menu_network_log,
             R.string.network_request_log,
-            R.drawable.ic_network_check,
+            R.drawable.ic_menu_tabler_activity,
             dividerBefore = true,
         ),
         NgExpandableActionMenuItem(
             R.id.menu_refresh_explore,
             R.string.refresh_explore,
-            R.drawable.ic_refresh_black_24dp,
+            R.drawable.ic_menu_tabler_refresh,
         ),
         NgExpandableActionMenuItem(
             R.id.menu_help,
             R.string.help,
-            R.drawable.ic_help,
+            R.drawable.ic_menu_tabler_help,
         ),
     )
 }
@@ -442,7 +414,7 @@ private fun BookSourceDebugPhaseRow(
                         color = Color(NgTheme.colors.onSurface),
                         fontSize = 15.sp,
                         lineHeight = 19.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -452,9 +424,12 @@ private fun BookSourceDebugPhaseRow(
                         style = NgStatusTagStyle.REGULAR,
                     )
                     Spacer(Modifier.width(6.dp))
+                    val variant = debugStatusVariant(item.status)
                     NgStatusTag(
                         text = item.status.label,
-                        variant = debugStatusVariant(item.status),
+                        variant = variant,
+                        highContrastTextAtNight = variant == NgStatusTagVariant.SUCCESS ||
+                            variant == NgStatusTagVariant.ERROR,
                         style = NgStatusTagStyle.REGULAR,
                     )
                 }

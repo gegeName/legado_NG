@@ -1,5 +1,6 @@
 package io.legado.app.ui.widget.compose
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,24 +12,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,10 +32,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import io.legado.app.ui.design.components.compose.NgActionDropdownMenu
+import io.legado.app.ui.design.components.compose.NgActionMenuSurface
 import io.legado.app.ui.design.components.compose.NgEndAlignedMenuPositionProvider
+import io.legado.app.ui.design.components.compose.ngActionMenuBackdrop
+import io.legado.app.ui.design.components.compose.ngActionMenuPainter
+import io.legado.app.ui.design.components.compose.rememberNgIconMenuWidth
 
 data class NgFunctionMenuAction(
-    val icon: ImageVector,
+    @param:DrawableRes val iconRes: Int,
     val text: String,
     val danger: Boolean = false,
     val dividerBefore: Boolean = false,
@@ -57,18 +58,27 @@ fun NgFunctionMenu(
     onDismissRequest: () -> Unit,
     actions: List<NgFunctionMenuAction>,
     modifier: Modifier = Modifier,
-    width: Dp = 132.dp,
+    minWidth: Dp = 96.dp,
     containerColor: Color? = null,
     variant: NgFunctionMenuVariant = NgFunctionMenuVariant.STANDARD,
     openAboveAnchor: Boolean = false,
 ) {
+    if (openAboveAnchor && !expanded) return
     val attachmentMenu = variant == NgFunctionMenuVariant.ATTACHMENT
-    val widthModifier = if (attachmentMenu) {
-        val maxWidth = (LocalConfiguration.current.screenWidthDp.dp - 16.dp).coerceIn(1.dp, 208.dp)
-        Modifier.widthIn(min = 152.dp.coerceAtMost(maxWidth), max = maxWidth)
+    val labels = if (expanded) actions.map { it.text } else emptyList()
+    val width = if (attachmentMenu) {
+        rememberNgIconMenuWidth(
+            labels = labels,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            fixedWidth = 74.dp,
+            minWidth = 152.dp,
+            maxWidth = 208.dp,
+            expanded = expanded,
+        )
     } else {
-        Modifier.width(width)
+        rememberNgIconMenuWidth(labels = labels, minWidth = minWidth, expanded = expanded)
     }
+    val widthModifier = Modifier.width(width)
     val shape = RoundedCornerShape(18.dp)
     val color = containerColor ?: MaterialTheme.colorScheme.surface
     val tonalElevation = if (containerColor == null) 4.dp else 0.dp
@@ -78,7 +88,7 @@ fun NgFunctionMenu(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 3.dp))
             }
             NgFunctionMenuItem(
-                icon = action.icon,
+                iconRes = action.iconRes,
                 text = action.text,
                 danger = action.danger,
                 attachmentMenu = attachmentMenu,
@@ -87,17 +97,18 @@ fun NgFunctionMenu(
         }
     }
     if (openAboveAnchor) {
-        if (!expanded) return
         val margin = with(LocalDensity.current) { 8.dp.roundToPx() }
         val positionProvider = remember(margin) {
             NgEndAlignedMenuPositionProvider(margin, openAboveAnchor = true)
         }
+        val frostedSource = ngActionMenuBackdrop()
         Popup(
             popupPositionProvider = positionProvider,
             onDismissRequest = onDismissRequest,
             properties = PopupProperties(focusable = true),
         ) {
-            Surface(
+            NgActionMenuSurface(
+                frostedSource = frostedSource,
                 modifier = modifier.then(widthModifier),
                 shape = shape,
                 color = color,
@@ -111,7 +122,7 @@ fun NgFunctionMenu(
             }
         }
     } else {
-        DropdownMenu(
+        NgActionDropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
             modifier = modifier.then(widthModifier),
@@ -126,7 +137,7 @@ fun NgFunctionMenu(
 
 @Composable
 private fun NgFunctionMenuItem(
-    icon: ImageVector,
+    @DrawableRes iconRes: Int,
     text: String,
     danger: Boolean,
     attachmentMenu: Boolean,
@@ -156,7 +167,7 @@ private fun NgFunctionMenuItem(
         horizontalArrangement = Arrangement.spacedBy(if (attachmentMenu) 12.dp else 10.dp)
     ) {
         Icon(
-            imageVector = icon,
+            painter = ngActionMenuPainter(iconRes),
             contentDescription = null,
             tint = iconColor,
             modifier = iconLayout,

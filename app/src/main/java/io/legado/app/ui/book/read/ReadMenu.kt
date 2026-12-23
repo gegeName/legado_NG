@@ -1,7 +1,9 @@
 package io.legado.app.ui.book.read
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.Paint
@@ -45,9 +47,9 @@ import io.legado.app.help.config.ReadBottomTool
 import io.legado.app.help.config.ReadBottomToolbarSettings
 import io.legado.app.help.config.ReadFloatingTool
 import io.legado.app.help.config.ReadFloatingToolSettings
-import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.source.getSourceType
 import io.legado.app.model.ReadBook
+import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.SourceCallBack
 import io.legado.app.ui.book.read.config.showReadConfirmDialog
 import io.legado.app.ui.book.read.config.applyReadChineseConverter
@@ -70,12 +72,13 @@ import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.gone
 import io.legado.app.utils.invisible
 import io.legado.app.utils.loadAnimation
-import io.legado.app.utils.openUrl
 import io.legado.app.utils.putPrefBoolean
 import io.legado.app.utils.startActivity
 import io.legado.app.utils.setOnApplyWindowInsetsListenerCompat
 import io.legado.app.utils.statusBarHeight
+import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.visible
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import splitties.views.onClick
 import io.legado.app.constant.BookType
 import io.legado.app.utils.buildMainHandler
@@ -89,6 +92,7 @@ class ReadMenu @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
     var canShowMenu: Boolean = false
     private val callBack: CallBack get() = activity as CallBack
+    private val scrollPreview get() = (activity as? ReadBookActivity)?.pageFactory?.scrollPreview
     private val binding = ViewReadMenuBinding.inflate(LayoutInflater.from(context), this, true)
     private var bottomToolRows = emptyList<List<ReadBottomTool>>()
     private var confirmSkipToChapter: Boolean = false
@@ -588,6 +592,7 @@ class ReadMenu @JvmOverloads constructor(
     }
 
     fun runMenuIn(anim: Boolean = !AppConfig.isEInkMode) {
+        if (scrollPreview != null) upBookView()
         upFloatingToolSettings()
         floatingPageAnim = ReadBook.pageAnim()
         floatingChineseMode = AppConfig.chineseConverterType
@@ -629,6 +634,27 @@ class ReadMenu @JvmOverloads constructor(
         return context.getPrefBoolean("brightnessAuto", true)
     }
 
+    private fun openChapterInExternalBrowser(chapterUrl: String) {
+        val options = AnalyzeUrl.paramPattern.matcher(chapterUrl)
+        val url = (if (options.find()) chapterUrl.take(options.start()) else chapterUrl).trim()
+        val uri = Uri.parse(url).normalizeScheme()
+        if (uri.host.isNullOrBlank() || url.toHttpUrlOrNull() == null) {
+            context.toastOnUi(R.string.read_chapter_external_unsupported)
+            return
+        }
+
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            context.toastOnUi(R.string.read_chapter_external_unsupported)
+        } catch (_: SecurityException) {
+            context.toastOnUi(R.string.read_chapter_external_unsupported)
+        }
+    }
+
     private fun bindEvent() = binding.run {
         vwMenuBg.setOnClickListener { runMenuOut() }
         tvBookTitle.setOnClickListener {
@@ -637,42 +663,31 @@ class ReadMenu @JvmOverloads constructor(
         ivHeaderBack.setOnClickListener {
             (activity as? ReadBookActivity)?.onHomeNavigationSelected()
         }
+        fun currentChapterUrl(): String? {
+            if (ReadBook.isLocalBook) return null
+            val url = tvChapterUrl.tag as? String ?: tvChapterUrl.text.toString()
+            return url.takeIf { it.isNotBlank() }
+        }
         val chapterViewClickListener = OnClickListener {
-            if (ReadBook.isLocalBook) {
-                return@OnClickListener
-            }
-            val chapterUrl = tvChapterUrl.tag as? String ?: tvChapterUrl.text.toString()
-            if (AppConfig.readUrlInBrowser) {
-                context.openUrl(chapterUrl.substringBefore(",{"))
-            } else {
-                Coroutine.async {
-                    context.startActivity<WebViewActivity> {
-                        val bookSource = ReadBook.bookSource
-                        putExtra("title", tvChapterName.text)
-                        putExtra("url", chapterUrl)
-                        putExtra("sourceOrigin", bookSource?.bookSourceUrl)
-                        putExtra("sourceName", bookSource?.bookSourceName)
-                        putExtra("sourceType", bookSource?.getSourceType())
-                    }
-                }
+            val chapterUrl = currentChapterUrl() ?: return@OnClickListener
+            val bookSource = ReadBook.bookSource
+            context.startActivity<WebViewActivity> {
+                putExtra("title", tvChapterName.text)
+                putExtra("url", chapterUrl)
+                putExtra("sourceOrigin", bookSource?.bookSourceUrl)
+                putExtra("sourceName", bookSource?.bookSourceName)
+                putExtra("sourceType", bookSource?.getSourceType())
             }
         }
         val chapterViewLongClickListener = OnLongClickListener {
-            if (ReadBook.isLocalBook) {
-                return@OnLongClickListener true
-            }
+            val chapterUrl = currentChapterUrl() ?: return@OnLongClickListener true
             showReadConfirmDialog(
                 context = context,
                 title = context.getString(R.string.open_fun),
                 message = context.getString(R.string.use_browser_open),
                 confirmLabel = context.getString(R.string.yes),
                 cancelLabel = context.getString(R.string.no),
-                onConfirm = {
-                    AppConfig.readUrlInBrowser = true
-                },
-                onCancel = {
-                    AppConfig.readUrlInBrowser = false
-                },
+                onConfirm = { openChapterInExternalBrowser(chapterUrl) },
             )
             true
         }
@@ -739,7 +754,12 @@ class ReadMenu @JvmOverloads constructor(
             override fun onStopTrackingTouch(seekBar: SeekBar) {
                 binding.vwMenuBg.setOnClickListener { runMenuOut() }
                 when (AppConfig.progressBarBehavior) {
-                    "page" -> ReadBook.skipToPage(seekBar.progress)
+                    "page" -> {
+                        val chapter = scrollPreview?.currentChapter
+                        if (chapter != null && chapter.position != ReadBook.durChapterIndex) {
+                            ReadBook.openChapter(chapter.position, chapter.getReadLength(seekBar.progress))
+                        } else ReadBook.skipToPage(seekBar.progress)
+                    }
                     "chapter" -> {
                         if (confirmSkipToChapter) {
                             callBack.skipToChapter(seekBar.progress)
@@ -769,10 +789,14 @@ class ReadMenu @JvmOverloads constructor(
         })
 
         //上一章
-        tvPre.setOnClickListener { ReadBook.moveToPrevChapter(upContent = true, toLast = false) }
+        tvPre.setOnClickListener {
+            scrollPreview?.openAdjacentChapter(-1) ?: ReadBook.moveToPrevChapter(upContent = true, toLast = false)
+        }
 
         //下一章
-        tvNext.setOnClickListener { ReadBook.moveToNextChapter(true) }
+        tvNext.setOnClickListener {
+            scrollPreview?.openAdjacentChapter(1) ?: ReadBook.moveToNextChapter(true)
+        }
 
         //目录
         llCatalog.setOnClickListener {
@@ -838,7 +862,8 @@ class ReadMenu @JvmOverloads constructor(
             ?: context.getString(R.string.book_source)
         binding.tvSourceName.text = sourceName
         updateSourceStateStyle()
-        ReadBook.curTextChapter?.let {
+        val preview = scrollPreview
+        (preview?.currentChapter ?: ReadBook.curTextChapter)?.let {
             binding.tvChapterName.text = it.title
             binding.tvChapterName.visible()
             if (!ReadBook.isLocalBook) {
@@ -850,8 +875,9 @@ class ReadMenu @JvmOverloads constructor(
                 binding.tvChapterUrl.gone()
             }
             upSeekBar()
-            binding.tvPre.isEnabled = ReadBook.durChapterIndex != 0
-            binding.tvNext.isEnabled = ReadBook.durChapterIndex != ReadBook.simulatedChapterSize - 1
+            val index = preview?.currentChapter?.position ?: ReadBook.durChapterIndex
+            binding.tvPre.isEnabled = index != 0
+            binding.tvNext.isEnabled = index != ReadBook.simulatedChapterSize - 1
         } ?: let {
             binding.tvChapterName.gone()
             binding.tvChapterUrl.tag = null
@@ -860,18 +886,19 @@ class ReadMenu @JvmOverloads constructor(
     }
 
     fun upSeekBar() {
+        val preview = scrollPreview
         binding.seekReadPage.apply {
             when (AppConfig.progressBarBehavior) {
                 "page" -> {
-                    ReadBook.curTextChapter?.let {
+                    (preview?.currentChapter ?: ReadBook.curTextChapter)?.let {
                         max = it.pageSize.minus(1)
-                        progress = ReadBook.durPageIndex
+                        progress = preview?.pageIndex ?: ReadBook.durPageIndex
                     }
                 }
 
                 "chapter" -> {
                     max = ReadBook.simulatedChapterSize - 1
-                    progress = ReadBook.durChapterIndex
+                    progress = preview?.currentChapter?.position ?: ReadBook.durChapterIndex
                 }
             }
         }

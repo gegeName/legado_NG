@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,21 +45,26 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.help.resource.*
 import io.legado.app.help.home.HomeWidgetSkinRecord
 import io.legado.app.ui.design.components.NgButtonVariant
-import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.NgFilterChipGroupVariant
 import io.legado.app.ui.design.components.compose.*
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgChoiceDialogRow
+import io.legado.app.ui.design.components.compose.NgContentTypography
+import io.legado.app.ui.design.components.compose.NgDialogBody
+import io.legado.app.ui.design.components.compose.NgDialogPanel
+import io.legado.app.ui.design.components.compose.NgMessageContent
+import io.legado.app.ui.design.components.compose.NgPanelAction
+import io.legado.app.ui.design.components.compose.ngActionDialogStyle
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.pet.PetLocalResourceCard
 import io.legado.app.ui.pet.versionLabel
@@ -332,24 +338,24 @@ internal fun ResourceCenterScreen(
                 )
                 val options = buildList {
                     add(NgExpandableActionMenuItem(
-                        1, R.string.resource_center_refresh, R.drawable.ic_refresh_black_24dp,
+                        1, R.string.resource_center_refresh, R.drawable.ic_menu_tabler_refresh,
                         enabled = !state.loading,
                     ))
                     if (detail == null) {
                         add(NgExpandableActionMenuItem(
-                            4, R.string.resource_center_list_view, R.drawable.ic_chapter_list,
-                            dividerBefore = true, checked = !grid,
+                            4, R.string.resource_center_list_view, R.drawable.ic_menu_tabler_list,
+                            dividerBefore = true, reserveIndicatorSpace = true, checked = !grid,
                         ))
                         add(NgExpandableActionMenuItem(
-                            5, R.string.resource_center_grid_view, R.drawable.ic_view_quilt, checked = grid,
+                            5, R.string.resource_center_grid_view, R.drawable.ic_menu_tabler_layout_grid, reserveIndicatorSpace = true, checked = grid,
                         ))
                     }
                     add(NgExpandableActionMenuItem(
-                        2, R.string.resource_center_repository, R.drawable.ic_about_cloud_download,
+                        2, R.string.resource_center_repository, R.drawable.ic_menu_tabler_external_link,
                         dividerBefore = true,
                     ))
                     if (detail != null && state.hasInstalled(detail)) {
-                        add(NgExpandableActionMenuItem(3, R.string.resource_center_redownload, R.drawable.ic_download,
+                        add(NgExpandableActionMenuItem(3, R.string.resource_center_redownload, R.drawable.ic_menu_tabler_download,
                             enabled = state.confirmedEntry(detail) != null))
                     }
                 }
@@ -358,6 +364,7 @@ internal fun ResourceCenterScreen(
                     variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
                     menuContainerColor = ngDrawerContentCardColor(),
                     properties = PopupProperties(focusable = true, clippingEnabled = false),
+                    widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                     onItemClick = {
                         menu = false
                         when (it.itemId) {
@@ -406,7 +413,7 @@ internal fun ResourceCenterScreen(
             role = NgMaterialRole.CONTENT,
             liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
             shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(containerColor = colorResource(R.color.ng_surface_card)),
+            style = NgGlassDefaults.contentCardStyle(),
         ) {
             state.storageError?.let { ResourceMessageRow(it, onRetry = ResourceRepository::checkLocalFiles) }
             if (detail != null) {
@@ -592,15 +599,16 @@ internal fun ResourceCenterScreen(
         }
     }
     uninstallPetId?.let { id ->
-        Dialog(onDismissRequest = { uninstallPetId = null }) {
-            NgDialog(title = "卸载宠物", actions = {
-                NgFormActionButton("取消", { uninstallPetId = null }, Modifier.weight(1f),
-                    appearance = NgFormActionButtonAppearance.SURFACE_CARD_BORDERLESS)
-                NgFormActionButton("卸载", { onUninstallPet(id); uninstallPetId = null }, Modifier.weight(1f),
-                    variant = NgButtonVariant.PRIMARY_LIGHT_CONTENT)
-            }) {
-                Text("卸载该宠物？若已选择，将切回悬浮按钮并保留入口开关状态。", color = Color(NgTheme.colors.onSurface))
-            }
+        NgActionDialogWindow(onDismiss = { uninstallPetId = null }) {
+            NgMessageContent(
+                title = "卸载宠物",
+                message = "卸载该宠物？若已选择，将切回悬浮按钮并保留入口开关状态。",
+                confirmText = "卸载",
+                onConfirm = { onUninstallPet(id); uninstallPetId = null },
+                cancelText = "取消",
+                onCancel = { uninstallPetId = null },
+                danger = true,
+            )
         }
     }
     conflict?.let(state::confirmedEntry)?.let { entry ->
@@ -614,23 +622,34 @@ internal fun ResourceCenterScreen(
             }
             val selected = presetConflict.candidates.firstOrNull { it.index == selectedIndex }
             val dismiss = { ResourceRepository.dismissTask(entry.item.id); conflict = null }
-            Dialog(onDismissRequest = dismiss) {
-                NgDialog(title = null, variant = NgDialogVariant.COMPACT_CONFIRMATION, actions = {
-                    ResourcePresetConflictAction(if (presetConflict.isUpdate) "暂不更新" else "取消",
-                        onClick = dismiss, modifier = Modifier.weight(1f), secondary = true)
-                    ResourcePresetConflictAction("保留两份", onClick = {
-                        presetDownload = entry to state.tasks[entry.item.id]
-                        ResourceRepository.install(entry, ResourceInstallMode.COPY,
-                            confirmedReadPresetConflict = presetConflict)
-                        conflict = null
-                    }, modifier = Modifier.weight(1f))
-                    ResourcePresetConflictAction("替换", enabled = selected != null, onClick = {
-                        presetDownload = entry to state.tasks[entry.item.id]
-                        ResourceRepository.install(entry, ResourceInstallMode.REPLACE,
-                            confirmedReadPresetConflict = presetConflict, readPresetReplacement = selected)
-                        conflict = null
-                    }, modifier = Modifier.weight(1f))
-                }) {
+            NgActionDialogWindow(onDismiss = dismiss) {
+                NgDialogPanel(
+                    title = if (presetConflict.isUpdate) "更新预设" else "已有同名预设",
+                    actions = listOf(
+                        NgPanelAction(if (presetConflict.isUpdate) "暂不更新" else "取消", dismiss),
+                        NgPanelAction(
+                            "保留两份",
+                            {
+                                presetDownload = entry to state.tasks[entry.item.id]
+                                ResourceRepository.install(entry, ResourceInstallMode.COPY,
+                                    confirmedReadPresetConflict = presetConflict)
+                                conflict = null
+                            },
+                        ),
+                        NgPanelAction(
+                            "替换",
+                            {
+                                presetDownload = entry to state.tasks[entry.item.id]
+                                ResourceRepository.install(entry, ResourceInstallMode.REPLACE,
+                                    confirmedReadPresetConflict = presetConflict, readPresetReplacement = selected)
+                                conflict = null
+                            },
+                            enabled = selected != null,
+                            variant = NgButtonVariant.PRIMARY,
+                        ),
+                    ),
+                    scrollBody = false,
+                ) {
                     val multiple = presetConflict.candidates.size > 1
                     val message = when {
                         multiple && selected?.selected == true -> "已选中此预设，替换会覆盖修改。"
@@ -638,108 +657,97 @@ internal fun ResourceCenterScreen(
                         selected?.selected == true -> "「${selected.name}」已选中，替换会覆盖修改。"
                         else -> "替换会覆盖「${selected?.name.orEmpty()}」的修改。"
                     }
-                    Text(if (presetConflict.isUpdate) "更新预设" else "已有同名预设",
-                        modifier = Modifier.fillMaxWidth(), color = Color(NgTheme.colors.onSurfaceVariant),
-                        fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(12.dp))
-                    Text(message, modifier = Modifier.fillMaxWidth(), color = Color(NgTheme.colors.onSurfaceVariant),
-                        fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center)
+                    NgDialogBody(message)
                     if (multiple) {
-                        Spacer(Modifier.height(8.dp))
-                        Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                        val style = ngActionDialogStyle()
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()).selectableGroup(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             presetConflict.candidates.forEach { candidate ->
-                                Row(Modifier.fillMaxWidth().clickable { selectedIndex = candidate.index }
-                                    .heightIn(min = 44.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(if (candidate.index == selectedIndex) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                                        contentDescription = null, tint = Color(NgTheme.colors.primary), modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(10.dp))
-                                    Text("${candidate.name} · 第${candidate.index + 1}项",
-                                        color = Color(NgTheme.colors.onSurfaceVariant), fontSize = 14.sp,
-                                        fontWeight = FontWeight.Normal)
-                                }
+                                NgChoiceDialogRow(
+                                    label = "${candidate.name} · 第${candidate.index + 1}项",
+                                    summary = null,
+                                    selected = candidate.index == selectedIndex,
+                                    multiSelect = false,
+                                    style = style,
+                                    onClick = { selectedIndex = candidate.index },
+                                )
                             }
                         }
                     }
                 }
             }
-        } else Dialog(onDismissRequest = {
-            if (skinReplacement != null) ResourceRepository.dismissTask(entry.item.id)
-            conflict = null
-            confirmedSkinCandidate = null
-        }) {
-            NgDialog(title = if (skinReplacement != null) "替换皮肤" else "本地资源冲突", actions = {
-                if (entry.category.type == "pet") {
-                    NgFormActionButton("保留本地", {
-                        ResourceRepository.dismissTask(entry.item.id); conflict = null
-                    }, Modifier.weight(1f), appearance = NgFormActionButtonAppearance.SURFACE_CARD_BORDERLESS)
-                    if (state.hasInstalled(entry)) NgFormActionButton(
-                        if ((state.pet(entry)?.manifest?.versionCode ?: 0) > entry.item.versionCode) "降级安装" else "替换",
-                        { ResourceRepository.install(entry, ResourceInstallMode.REPLACE); conflict = null },
-                        Modifier.weight(1f), variant = NgButtonVariant.PRIMARY_LIGHT_CONTENT,
-                    )
-                } else {
-                    NgDialogTextActionButton(if (entry.category.type == "tts") "取消" else "保留本地", onClick = {
-                        ResourceRepository.dismissTask(entry.item.id); conflict = null; confirmedSkinCandidate = null
-                    })
-                    val canReplace = themeConflict?.canReplace ?: if (entry.category.type == "tts") {
-                        ttsConflict != null
+        } else NgActionDialogWindow(
+            onDismiss = {
+                if (skinReplacement != null) ResourceRepository.dismissTask(entry.item.id)
+                conflict = null
+                confirmedSkinCandidate = null
+            },
+        ) {
+            NgDialogPanel(
+                title = if (skinReplacement != null) "替换皮肤" else "本地资源冲突",
+                actions = buildList {
+                    if (entry.category.type == "pet") {
+                        add(NgPanelAction(
+                            "保留本地",
+                            {
+                                ResourceRepository.dismissTask(entry.item.id); conflict = null
+                            },
+                        ))
+                        if (state.hasInstalled(entry)) add(NgPanelAction(
+                            if ((state.pet(entry)?.manifest?.versionCode ?: 0) > entry.item.versionCode) "降级安装" else "替换",
+                            { ResourceRepository.install(entry, ResourceInstallMode.REPLACE); conflict = null },
+                            variant = NgButtonVariant.PRIMARY,
+                        ))
                     } else {
-                        state.hasInstalled(entry)
-                    }
-                    if (canReplace) NgDialogTextActionButton(if (entry.category.type == "tts") "覆盖" else "替换", onClick = {
-                        if (entry.category.type in setOf("theme", LISTENING_EFFECT_RESOURCE_TYPE)) {
-                            themeDownload = entry to state.tasks[entry.item.id]
+                        add(NgPanelAction(
+                            if (entry.category.type == "tts") "取消" else "保留本地",
+                            {
+                                ResourceRepository.dismissTask(entry.item.id); conflict = null; confirmedSkinCandidate = null
+                            },
+                        ))
+                        val canReplace = themeConflict?.canReplace ?: if (entry.category.type == "tts") {
+                            ttsConflict != null
+                        } else {
+                            state.hasInstalled(entry)
                         }
-                        if (entry.category.type == HOME_WIDGET_SKIN_TYPE) skinDownload = entry to state.tasks[entry.item.id]
-                        if (entry.category.type == "tts") ttsDownload = entry to state.tasks[entry.item.id]
-                        ResourceRepository.install(entry, ResourceInstallMode.REPLACE, themeConflict,
-                            confirmedWidgetSkinReplacement = skinReplacement, confirmedTtsConflict = ttsConflict)
-                        conflict = null
-                        confirmedSkinCandidate = null
-                    })
-                    if (entry.category.type !in setOf(HOME_WIDGET_SKIN_TYPE, "tts")) NgDialogTextActionButton("安装副本", onClick = {
-                        ResourceRepository.install(entry, ResourceInstallMode.COPY); conflict = null
-                    })
-                }
-            }) {
+                        if (canReplace) add(NgPanelAction(
+                            if (entry.category.type == "tts") "覆盖" else "替换",
+                            {
+                                if (entry.category.type in setOf("theme", LISTENING_EFFECT_RESOURCE_TYPE)) {
+                                    themeDownload = entry to state.tasks[entry.item.id]
+                                }
+                                if (entry.category.type == HOME_WIDGET_SKIN_TYPE) skinDownload = entry to state.tasks[entry.item.id]
+                                if (entry.category.type == "tts") ttsDownload = entry to state.tasks[entry.item.id]
+                                ResourceRepository.install(entry, ResourceInstallMode.REPLACE, themeConflict,
+                                    confirmedWidgetSkinReplacement = skinReplacement, confirmedTtsConflict = ttsConflict)
+                                conflict = null
+                                confirmedSkinCandidate = null
+                            },
+                            variant = NgButtonVariant.PRIMARY,
+                        ))
+                        if (entry.category.type !in setOf(HOME_WIDGET_SKIN_TYPE, "tts")) add(NgPanelAction(
+                            "安装副本",
+                            {
+                                ResourceRepository.install(entry, ResourceInstallMode.COPY); conflict = null
+                            },
+                        ))
+                    }
+                },
+            ) {
                 if (entry.category.type == "pet") {
                     state.pet(entry)?.let { pet ->
-                        Text("${pet.versionLabel()} → ${entry.item.displayVersion}", color = Color(NgTheme.colors.onSurface), modifier = Modifier.padding(bottom = 10.dp))
+                        NgDialogBody("${pet.versionLabel()} → ${entry.item.displayVersion}", modifier = Modifier.padding(bottom = 10.dp))
                     }
-                    Text("替换后来源将记为资源库。插件包含可执行代码，请确认来源可信。", color = Color(NgTheme.colors.onSurfaceVariant), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+                    NgDialogBody("替换后来源将记为资源库。插件包含可执行代码，请确认来源可信。", modifier = Modifier.padding(bottom = 10.dp))
                 }
-                Text(if (skinReplacement != null) "将用资源库版本替换「${entry.item.name}」。" else
+                NgDialogBody(if (skinReplacement != null) "将用资源库版本替换「${entry.item.name}」。" else
                     state.tasks[entry.item.id]?.message?.takeIf { state.tasks[entry.item.id]?.conflict == true }
                         ?: "本地内容已修改。替换会更新资源内容，个人配置仍会保留。",
-                    color = Color(NgTheme.colors.onSurface), fontSize = 15.sp)
+                    )
             }
-        }
-    }
-}
-
-@Composable
-private fun ResourcePresetConflictAction(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    secondary: Boolean = false,
-) {
-    val primary = Color(NgTheme.colors.primary)
-    val content = if (secondary) Color(NgTheme.colors.onSurfaceVariant) else primary
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
-        contentPadding = PaddingValues(0.dp),
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text, color = content.let { if (enabled) it else it.copy(alpha = .45f) },
-                fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -800,8 +808,9 @@ private fun ResourceCard(entry: ResourceEntry, state: ResourceCenterState, grid:
         if (grid) {
             Column(Modifier.padding(10.dp)) {
                 ResourcePreview(entry, state, Modifier.fillMaxWidth().height(88.dp), variant = ResourcePreviewVariant.COMPACT_GRID)
-                Text(entry.item.name, Modifier.padding(top = 8.dp), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
-                    color = Color(NgTheme.colors.onSurface), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(entry.item.name, Modifier.padding(top = 8.dp), style = NgContentTypography.compactCardName,
+                    color = Color(NgTheme.colors.onSurface),
+                    maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
                 ResourceSummary(entry, state, modifier = Modifier.padding(top = 4.dp))
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.End) {
                     ResourceCardAction(entry, state, onAction)
@@ -811,7 +820,9 @@ private fun ResourceCard(entry: ResourceEntry, state: ResourceCenterState, grid:
             Row(Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ResourcePreview(entry, state, Modifier.size(56.dp), variant = ResourcePreviewVariant.COMPACT_LIST)
                 Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp)) {
-                    Text(entry.item.name, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = Color(NgTheme.colors.onSurface),
+                    Text(entry.item.name,
+                        style = NgContentTypography.compactCardName,
+                        color = Color(NgTheme.colors.onSurface),
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
                     ResourceSummary(entry, state)
@@ -978,7 +989,7 @@ private fun ResourceDetail(entry: ResourceEntry, state: ResourceCenterState, onA
                     ResourcePreview(entry, state, Modifier.size(48.dp), variant = ResourcePreviewVariant.COMPACT_LIST)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(entry.item.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(NgTheme.colors.onSurface))
+                    Text(entry.item.name, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color(NgTheme.colors.onSurface))
                     if (entry.item.author.isNotBlank()) {
                         Text(entry.item.author, Modifier.padding(top = 6.dp), fontSize = 14.sp, color = Color(NgTheme.colors.onSurfaceVariant))
                     }

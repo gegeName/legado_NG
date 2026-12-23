@@ -5,8 +5,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -26,13 +26,14 @@ import io.legado.app.help.config.AppConfig
 import io.legado.app.help.source.clearExploreKindsCache
 import io.legado.app.help.source.exploreKinds
 import io.legado.app.help.source.isOpenableExploreCategory
-import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.transparentNavBar
 import io.legado.app.ui.book.explore.ExploreShowActivity
 import io.legado.app.ui.book.search.SearchActivity
 import io.legado.app.ui.book.search.SearchGroupVisibility
 import io.legado.app.ui.book.source.edit.BookSourceEditActivity
 import io.legado.app.ui.book.source.manage.BookSourceActivity
+import io.legado.app.ui.design.components.compose.ngDeleteMessage
+import io.legado.app.ui.design.components.compose.showNgConfirmationDialog
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.login.SourceLoginActivity
 import io.legado.app.ui.main.MainActivity
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 发现界面
@@ -72,15 +74,21 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     private var exploreLayoutMode by mutableStateOf(
         ExploreLayoutMode.from(AppConfig.exploreLayoutMode)
     )
-    private var sources by mutableStateOf<List<BookSourcePart>>(emptyList())
+    // BookSourcePart equality deliberately compares only URLs, not the editor revision.
+    private var sources by mutableStateOf<List<BookSourcePart>>(emptyList(), referentialEqualityPolicy())
     private var expandedSourceUrl by mutableStateOf<String?>(null)
-    private val kindsBySource = mutableStateMapOf<String, List<ExploreKind>>()
-    private val loadingSources = mutableStateMapOf<String, Boolean>()
+    private val categories = ExploreCategoryCache(
+        read = { source -> withContext(IO) { source.exploreKinds() } },
+        clear = { source -> source.clearExploreKindsCache() },
+        onError = {
+            AppLog.put("加载发现分类失败", it)
+            toastOnUi(it.localizedMessage ?: getString(R.string.can_not_open))
+        },
+    )
     private var bottomInsetPx by mutableStateOf(0)
     private var scrollToTopToken by mutableStateOf(0L)
     private var exploreFlowJob: Job? = null
     private var groupsFlowJob: Job? = null
-    private val kindJobs = mutableMapOf<String, Job>()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -100,8 +108,8 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                         selectedGroup = selectedGroup,
                         layoutMode = exploreLayoutMode,
                         expandedSourceUrl = expandedSourceUrl,
-                        kindsBySource = kindsBySource,
-                        loadingSourceUrls = loadingSources.keys.toSet(),
+                        kindsBySource = categories.kinds,
+                        loadingSourceUrls = categories.loading,
                         bottomInsetPx = bottomInsetPx,
                         scrollToTopToken = scrollToTopToken,
                         transparentTopBar = requireContext().transparentNavBar ||
@@ -194,6 +202,10 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                 ) {
                     expandedSourceUrl = null
                 }
+                categories.reconcile(
+                    viewLifecycleOwner.lifecycleScope, it, expandedSourceUrl,
+                    unfiltered = sourceName.isEmpty() && group == null,
+                )
                 delay(500)
             }
         }
@@ -205,42 +217,12 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             return
         }
         expandedSourceUrl = source.bookSourceUrl
-        loadKinds(source)
+        categories.load(viewLifecycleOwner.lifecycleScope, source)
     }
 
     private fun openSourceDefault(source: BookSourcePart) {
-        val cachedKinds = kindsBySource[source.bookSourceUrl]
-        if (cachedKinds != null) {
-            openDefaultKind(source, cachedKinds)
-        } else {
-            loadKinds(source) { openDefaultKind(source, it) }
-        }
-    }
-
-    private fun loadKinds(
-        source: BookSourcePart,
-        onLoaded: ((List<ExploreKind>) -> Unit)? = null
-    ) {
-        val sourceUrl = source.bookSourceUrl
-        kindsBySource[sourceUrl]?.let {
-            onLoaded?.invoke(it)
-            return
-        }
-        if (loadingSources[sourceUrl] == true) return
-        kindJobs[sourceUrl]?.cancel()
-        loadingSources[sourceUrl] = true
-        kindJobs[sourceUrl] = viewLifecycleOwner.lifecycleScope.launch {
-            runCatching { source.exploreKinds() }
-                .onSuccess {
-                    kindsBySource[sourceUrl] = it
-                    onLoaded?.invoke(it)
-                }
-                .onFailure {
-                    AppLog.put("加载发现分类失败", it)
-                    toastOnUi(it.localizedMessage ?: getString(R.string.can_not_open))
-                }
-            loadingSources.remove(sourceUrl)
-            kindJobs.remove(sourceUrl)
+        categories.load(viewLifecycleOwner.lifecycleScope, source) {
+            openDefaultKind(source, it)
         }
     }
 
@@ -309,31 +291,17 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     }
 
     private fun refreshSource(source: BookSourcePart) {
-        val sourceUrl = source.bookSourceUrl
-        kindJobs[sourceUrl]?.cancel()
-        loadingSources[sourceUrl] = true
-        kindJobs[sourceUrl] = viewLifecycleOwner.lifecycleScope.launch {
-            runCatching {
-                source.clearExploreKindsCache()
-                kindsBySource.remove(sourceUrl)
-                if (expandedSourceUrl == sourceUrl) source.exploreKinds() else null
-            }.onSuccess { kinds ->
-                if (kinds != null) kindsBySource[sourceUrl] = kinds
-            }.onFailure {
-                AppLog.put("刷新发现分类失败", it)
-                toastOnUi(it.localizedMessage ?: getString(R.string.can_not_open))
-            }
-            loadingSources.remove(sourceUrl)
-            kindJobs.remove(sourceUrl)
+        categories.refresh(viewLifecycleOwner.lifecycleScope, source) {
+            expandedSourceUrl == source.bookSourceUrl
         }
     }
 
     private fun deleteSource(source: BookSourcePart) {
-        alert(R.string.draw) {
-            setMessage(getString(R.string.sure_del) + "\n" + source.bookSourceName)
-            noButton()
-            yesButton { viewModel.deleteSource(source) }
-        }
+        requireContext().showNgConfirmationDialog(
+            title = getString(R.string.ng_delete_book_source),
+            message = requireContext().ngDeleteMessage(source.bookSourceName),
+            confirmText = getString(R.string.delete),
+        ) { viewModel.deleteSource(source) }
     }
 
     override fun onResume() {
@@ -360,8 +328,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     }
 
     override fun onDestroyView() {
-        kindJobs.values.forEach { it.cancel() }
-        kindJobs.clear()
+        categories.cancelLoads()
         super.onDestroyView()
     }
 

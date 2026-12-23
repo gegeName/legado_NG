@@ -16,13 +16,12 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSource
 import io.legado.app.help.AppWebDav
-import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.addType
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isNotShelf
 import io.legado.app.help.book.isUpError
 import io.legado.app.help.book.removeType
-import io.legado.app.help.book.sync
+import io.legado.app.help.book.publishOnlineChapters
 import io.legado.app.help.config.AppConfig
 import io.legado.app.model.CacheBook
 import io.legado.app.model.ReadBook
@@ -302,9 +301,8 @@ class MainViewModel(application: Application) : BaseViewModel(application) {
                         startUpTocJob()
                     } else {
                         tocRefreshing.postValue(false)
-                        if (cacheBookJob == null && !CacheBookService.isRun) {
-                            // 这里只分派回调和缓存任务，不执行同步网络；与下一次入队原子衔接。
-                            cacheBook()
+                        if (!CacheBookService.isRun) {
+                            finishShelfRefresh()
                         }
                     }
                 }
@@ -344,23 +342,8 @@ class MainViewModel(application: Application) : BaseViewModel(application) {
             }
             val toc = WebBook.getChapterListAwait(source, book).getOrThrow()
             book.removeType(BookType.updateError)
-            val committed = appDb.withTransaction {
-                val current = appDb.bookDao.getBook(bookUrl)
-                if (current == null || current.origin != oldBook.origin ||
-                    current.isNotShelf != oldBook.isNotShelf || current.isLocal != oldBook.isLocal
-                ) return@withTransaction false
-                book.sync(oldBook)
-                if (book.bookUrl == bookUrl) appDb.bookDao.update(book)
-                else appDb.bookDao.replace(oldBook, book)
-                appDb.bookChapterDao.delByBook(bookUrl)
-                appDb.bookChapterDao.insert(*toc.toTypedArray())
-                true
-            }
-            if (!committed) return@runCatching false
-            if (book.bookUrl != bookUrl) {
-                BookHelp.updateCacheFolder(oldBook, book)
-            }
-            ReadBook.onChapterListUpdated(book)
+            val changed = publishOnlineChapters(oldBook, book, toc, fromShelf = true)
+            if (!changed) ReadBook.onChapterListUpdated(book)
             addDownload(source, book)
             true
         }.onFailure {
@@ -401,19 +384,23 @@ class MainViewModel(application: Application) : BaseViewModel(application) {
         cacheBook.addDownload(book.durChapterIndex, endIndex)
     }
 
-    /**
-     * 缓存书籍
-     */
-    private fun cacheBook() {
+    private fun finishShelfRefresh() {
         //开始缓存前，通知监听事件的书源，书架刷新已完成
         eventListenerSource.toList().forEach {
             SourceCallBack.callBackSource(viewModelScope, SourceCallBack.END_SHELF_REFRESH, it.first)
         }
         eventListenerSource.clear()
-        if (AppConfig.preDownloadNum == 0) return
-        cacheBookJob?.cancel()
-        cacheBookJob = viewModelScope.launch(upTocPool) {
-            launch {
+        startShelfCacheIfNeeded()
+    }
+
+    /** 在 tocQueueLock 内交接任务，手动缓存运行时继续由服务处理共用队列。 */
+    private fun startShelfCacheIfNeeded() {
+        if (cleared || upTocJob != null || cacheBookJob != null || CacheBookService.isRun ||
+            AppConfig.preDownloadNum == 0 || !CacheBook.isRun
+        ) return
+        val pool = upTocPool
+        val job = viewModelScope.launch(pool, start = CoroutineStart.LAZY) {
+            val monitor = launch {
                 while (isActive && CacheBook.isRun) {
                     val isOnUpTocBooksEmpty = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         onUpTocBooks.isEmpty()
@@ -430,8 +417,23 @@ class MainViewModel(application: Application) : BaseViewModel(application) {
                     delay(1000)
                 }
             }
-            CacheBook.startProcessJob(upTocPool)
+            try {
+                CacheBook.startProcessJob(pool)
+            } finally {
+                // 队列已排空时结束监控，避免下一批入队让监控独自保持存活。
+                monitor.cancel()
+            }
         }
+        cacheBookJob = job
+        job.invokeOnCompletion { cause ->
+            synchronized(tocQueueLock) {
+                if (cacheBookJob !== job) return@synchronized
+                cacheBookJob = null
+                // 从上次判空到任务真正退出之间，另一次书架刷新可能已经完成。
+                if (cause == null) startShelfCacheIfNeeded()
+            }
+        }
+        job.start()
     }
 
     fun restoreWebDav(name: String) {

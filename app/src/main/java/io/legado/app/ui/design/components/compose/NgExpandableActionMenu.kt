@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +34,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -53,15 +54,16 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.Dp
@@ -104,6 +106,8 @@ data class NgExpandableActionMenuItem(
     val enabled: Boolean = true,
     val navigation: Boolean = false,
     val leadingIconSize: Dp = LeadingIconSlotSize,
+    /** 仅用于测宽，未选中时也给可能出现的选中圈留位。 */
+    val reserveIndicatorSpace: Boolean = false,
 )
 
 enum class NgExpandableActionMenuVariant {
@@ -117,64 +121,91 @@ enum class NgExpandableActionMenuWidthVariant(val width: Dp?) {
     CONTENT(null),
     STANDARD(152.dp),
     GROUPED_LABELS(160.dp),
+    /** 只测量当前可见的菜单层级，展开后按内容重新确定宽度。 */
+    VISIBLE_CONTENT(null),
 }
 
 @Composable
 internal fun rememberNgExpandableActionMenuContentWidth(
     items: List<NgExpandableActionMenuItem>,
+    minWidth: Dp = 96.dp,
+    expandedItemIds: Set<Int>? = null,
 ): Dp {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = ngActionMenuTextMeasurer()
+    val layoutDirection = LocalLayoutDirection.current
+    val resolver = LocalFontFamilyResolver.current
     val textStyle = MaterialTheme.typography.bodyMedium
-    val minWidth = 96.dp
     val maxWidth = (configuration.screenWidthDp.dp - 16.dp)
-        .coerceAtMost(240.dp)
-        .coerceAtLeast(minWidth)
+        .coerceIn(96.dp, 240.dp)
 
-    return remember(items, configuration, density, textStyle, maxWidth) {
-        fun itemTitle(item: NgExpandableActionMenuItem): String {
-            return item.title ?: item.titleRes
+    return remember(
+        items, configuration, density, layoutDirection, resolver, textStyle, textMeasurer,
+        minWidth, maxWidth, expandedItemIds,
+    ) {
+        density.measureNgActionMenuWidth(items, minWidth, maxWidth, expandedItemIds) { item ->
+            val title = item.title ?: item.titleRes
                 .takeIf { it != 0 }
-                ?.let { titleRes -> context.getString(titleRes) }
+                ?.let { context.getString(it) }
                 .orEmpty()
+            textMeasurer.measure(
+                text = AnnotatedString(title),
+                style = textStyle,
+                maxLines = 1,
+                density = density,
+                layoutDirection = layoutDirection,
+                fontFamilyResolver = resolver,
+            ).size.width
         }
+    }
+}
 
-        fun groupWidthPx(group: List<NgExpandableActionMenuItem>): Float {
-            if (group.isEmpty()) return 0f
-            val reserveIconSpace = group.any {
-                it.iconRes != 0 || it.themedIconKind != null
+internal fun Density.measureNgActionMenuWidth(
+    items: List<NgExpandableActionMenuItem>,
+    minWidth: Dp,
+    maxWidth: Dp,
+    expandedItemIds: Set<Int>?,
+    measureTitlePx: (NgExpandableActionMenuItem) -> Int,
+): Dp {
+    // null 保留原有的整棵菜单测宽。空集合表示当前只显示首层。
+    fun groupWidthPx(group: List<NgExpandableActionMenuItem>): Float {
+        if (group.isEmpty()) return 0f
+        val reserveIconSpace = group.any { it.iconRes != 0 || it.themedIconKind != null }
+        return group.maxOf { item ->
+            var fixedWidth = 24.dp
+            if (reserveIconSpace) fixedWidth += 30.dp
+            fixedWidth += when (item.selectionStyle) {
+                NgMenuSelectionStyle.INDICATOR ->
+                    if (item.checked || item.reserveIndicatorSpace) 30.dp else 0.dp
+                NgMenuSelectionStyle.TEXT_ONLY -> 0.dp
+                // Allow for separate pixel rounding of the compact row's slots.
+                NgMenuSelectionStyle.COMPACT_CHECK -> CompactCheckSpacing + CompactCheckSize + 2.dp
             }
-            return group.maxOf { item ->
-                val textWidthPx = textMeasurer.measure(
-                    text = AnnotatedString(itemTitle(item)),
-                    style = textStyle,
-                    maxLines = 1,
-                ).size.width.toFloat()
-                var fixedWidthDp = 24.dp
-                if (reserveIconSpace) fixedWidthDp += 30.dp
-                fixedWidthDp += when (item.selectionStyle) {
-                    NgMenuSelectionStyle.INDICATOR -> if (item.checked) 30.dp else 0.dp
-                    NgMenuSelectionStyle.TEXT_ONLY -> 0.dp
-                    // Allow for separate pixel rounding of the compact row's slots.
-                    NgMenuSelectionStyle.COMPACT_CHECK -> CompactCheckSpacing + CompactCheckSize + 2.dp
-                }
-                if (item.children.isNotEmpty() || item.navigation) fixedWidthDp += 30.dp
-                val rowWidthPx = textWidthPx + with(density) { fixedWidthDp.toPx() }
-                maxOf(rowWidthPx, groupWidthPx(item.children))
+            if (item.children.isNotEmpty() || item.navigation) fixedWidth += 30.dp
+            val rowWidth = measureTitlePx(item) + fixedWidth.toPx()
+            if (expandedItemIds == null || (item.enabled && item.itemId in expandedItemIds)) {
+                maxOf(rowWidth, groupWidthPx(item.children))
+            } else {
+                rowWidth
             }
         }
+    }
 
-        with(density) { groupWidthPx(items).toDp() }
-            .coerceIn(minWidth, maxWidth)
+    val measured = groupWidthPx(items).toDp()
+    return if (expandedItemIds == null) {
+        measured.coerceAtLeast(minWidth).coerceAtMost(maxWidth)
+    } else {
+        fitNgMenuWidth(measured, minWidth, maxWidth)
     }
 }
 
 /**
  * Reading NG 可原位展开的轻量操作菜单。
  *
- * 子项与一级项共用同一水平栅格，展开只改变内容高度，不创建二级窗口。
+ * 子项与一级项共用同一水平栅格，默认展开只改变高度。VISIBLE_CONTENT 可随展开项调整宽度。
+ * bottomPointerAnchorX 指定尖角对准触发区域内距起始边的位置，未指定时沿用原始偏移。
  */
 @Composable
 fun NgExpandableActionMenu(
@@ -197,17 +228,29 @@ fun NgExpandableActionMenu(
     widthVariant: NgExpandableActionMenuWidthVariant =
         NgExpandableActionMenuWidthVariant.CONTENT,
     sideSlideAnchorGap: Dp = 16.dp,
+    minContentWidth: Dp = 96.dp,
+    bottomPointerAnchorX: Dp? = null,
+    material: NgActionMenuMaterial = NgActionMenuMaterial.FROSTED,
 ) {
     val pane = LocalNgPaneBounds.current
     val density = LocalDensity.current
-    val requestedWidth = width ?: widthVariant.width
-        ?: rememberNgExpandableActionMenuContentWidth(items)
-    val resolvedWidth = if (pane == null) requestedWidth else requestedWidth.coerceAtMost(
-        (with(density) { pane.width.toDp() } - 16.dp).coerceAtLeast(1.dp)
-    )
     var expandedItemIds by remember(items, defaultExpandedItemIds) {
         mutableStateOf(defaultExpandedItemIds)
     }
+    val requestedWidth = width ?: widthVariant.width ?: rememberOpenMenuWidth(expanded, minContentWidth) {
+        rememberNgExpandableActionMenuContentWidth(
+            items = items,
+            minWidth = minContentWidth,
+            expandedItemIds = if (widthVariant == NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT) {
+                expandedItemIds
+            } else null,
+        )
+    }
+    val resolvedWidth = if (pane == null) requestedWidth else requestedWidth.coerceAtMost(
+        (with(density) { pane.width.toDp() } - 16.dp).coerceAtLeast(1.dp)
+    )
+
+    val frostedSource = ngActionMenuBackdrop(material)
 
     if (variant == NgExpandableActionMenuVariant.SIDE_SLIDE) {
         NgSideSlideExpandableActionMenu(
@@ -227,6 +270,7 @@ fun NgExpandableActionMenu(
             width = resolvedWidth,
             rowMinHeight = rowMinHeight,
             menuContainerColor = menuContainerColor,
+            frostedSource = frostedSource,
             properties = properties,
             endMargin = sideSlideEndMargin,
             anchorGap = sideSlideAnchorGap,
@@ -246,6 +290,7 @@ fun NgExpandableActionMenu(
             width = resolvedWidth,
             rowMinHeight = rowMinHeight,
             menuContainerColor = menuContainerColor,
+            frostedSource = frostedSource,
             properties = properties
         )
         return
@@ -261,7 +306,8 @@ fun NgExpandableActionMenu(
             cornerRadius = cornerRadius,
             pointerHeight = bottomPointerHeight,
             pointerWidth = bottomPointerWidth,
-            pointerEndOffset = bottomPointerEndOffset
+            pointerEndOffset = bottomPointerEndOffset,
+            continuousRim = frostedSource != null,
         )
     } else {
         RoundedCornerShape(cornerRadius)
@@ -283,13 +329,17 @@ fun NgExpandableActionMenu(
             },
             onItemClick = onItemClick,
             modifier = modifier,
-            offset = offset,
+            offset = if (bottomPointerAnchorX == null) offset else DpOffset(
+                x = offset.x + bottomPointerAnchorX + bottomPointerEndOffset - resolvedWidth,
+                y = offset.y,
+            ),
             width = resolvedWidth,
             rowMinHeight = rowMinHeight,
             shape = shape,
             containerColor = containerColor,
             properties = properties,
             bottomPointerHeight = bottomPointerHeight,
+            frostedSource = frostedSource,
         )
         return
     }
@@ -305,6 +355,7 @@ fun NgExpandableActionMenu(
         shadowElevation = NgTheme.effects.overlayElevationDp.dp,
         properties = properties,
         endAnchored = variant == NgExpandableActionMenuVariant.END_ANCHORED_DROPDOWN,
+        frostedSource = frostedSource,
     ) {
         NgExpandableActionMenuRows(
             items = items,
@@ -343,6 +394,7 @@ private fun NgBottomPointerExpandableActionMenu(
     containerColor: Color,
     properties: PopupProperties,
     bottomPointerHeight: Dp,
+    frostedSource: NgActionMenuHost?,
 ) {
     if (!expanded) return
 
@@ -375,7 +427,8 @@ private fun NgBottomPointerExpandableActionMenu(
         onDismissRequest = onDismissRequest,
         properties = properties,
     ) {
-        Surface(
+        NgActionMenuSurface(
+            frostedSource = frostedSource,
             modifier = modifier.width(width).then(paneHeightModifier),
             shape = shape,
             color = containerColor,
@@ -416,6 +469,7 @@ private fun NgDrillInExpandableActionMenu(
     width: Dp,
     rowMinHeight: Dp,
     menuContainerColor: Color?,
+    frostedSource: NgActionMenuHost?,
     properties: PopupProperties
 ) {
     var activeParentId by remember(items) { mutableStateOf<Int?>(null) }
@@ -442,7 +496,8 @@ private fun NgDrillInExpandableActionMenu(
         containerColor = menuContainerColor ?: ngDrawerContentCardColor(),
         tonalElevation = 0.dp,
         shadowElevation = NgTheme.effects.overlayElevationDp.dp,
-        properties = properties
+        properties = properties,
+        frostedSource = frostedSource,
     ) {
         activeParent?.let { parent ->
             Text(
@@ -467,6 +522,33 @@ private fun NgDrillInExpandableActionMenu(
     }
 }
 
+/** 带自定义菜单项的操作下拉沿用原有尺寸和定位。表单选项仍走普通下拉。 */
+@Composable
+internal fun NgActionDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier,
+    shape: Shape = MenuDefaults.shape,
+    containerColor: Color = MenuDefaults.containerColor,
+    tonalElevation: Dp = MenuDefaults.TonalElevation,
+    shadowElevation: Dp = MenuDefaults.ShadowElevation,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    NgPaneAwareDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        offset = DpOffset.Zero,
+        shape = shape,
+        containerColor = containerColor,
+        tonalElevation = tonalElevation,
+        shadowElevation = shadowElevation,
+        properties = PopupProperties(focusable = true),
+        frostedSource = ngActionMenuBackdrop(),
+        content = content,
+    )
+}
+
 @Composable
 internal fun NgPaneAwareDropdownMenu(
     expanded: Boolean,
@@ -480,10 +562,12 @@ internal fun NgPaneAwareDropdownMenu(
     properties: PopupProperties,
     endAnchored: Boolean = false,
     anchorBoundsInRoot: IntRect? = null,
+    frostedSource: NgActionMenuHost? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val pane = LocalNgPaneBounds.current
-    if (pane == null && !endAnchored) {
+    // Material 的 DropdownMenu 只接受纯色外壳。玻璃下拉沿用分栏的 Popup 和定位逻辑。
+    if (pane == null && !endAnchored && frostedSource == null) {
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
@@ -526,7 +610,7 @@ internal fun NgPaneAwareDropdownMenu(
                 transformOrigin.value = origin
             }
         } else {
-            NgPaneDropdownPositionProvider(checkNotNull(paneSize), horizontalOffset, verticalOffset, margin) { origin ->
+            NgPaneDropdownPositionProvider(paneSize, horizontalOffset, verticalOffset, margin) { origin ->
                 transformOrigin.value = origin
             }
         }
@@ -545,11 +629,19 @@ internal fun NgPaneAwareDropdownMenu(
         label = "alpha",
     ) { if (it) 1f else 0f }
     val maxHeight = with(density) {
-        if (endAnchored) anchoredHeightLimit.intValue.toDp()
-        else (checkNotNull(paneSize).height.toDp() - 96.dp).coerceAtLeast(1.dp)
+        when {
+            endAnchored -> anchoredHeightLimit.intValue.toDp()
+            paneSize != null -> (paneSize.height.toDp() - 96.dp).coerceAtLeast(1.dp)
+            else -> Dp.Infinity
+        }
     }
     Popup(positionProvider, onDismissRequest = onDismissRequest, properties = properties) {
-        Surface(
+        NgActionMenuSurface(
+            frostedSource = frostedSource,
+            cornerRadius = with(density) {
+                (shape as? CornerBasedShape)?.topStart?.toPx(Size.Zero, this)?.toDp()
+                    ?: NgTheme.shapes.largeDp.dp
+            },
             modifier = Modifier.graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -640,8 +732,8 @@ private class NgPanePopupPositionProvider(
     }
 }
 
-private class NgPaneDropdownPositionProvider(
-    private val paneSize: IntSize,
+internal class NgPaneDropdownPositionProvider(
+    private val paneSize: IntSize?,
     private val horizontalOffset: Int,
     private val verticalOffset: Int,
     private val margin: Int,
@@ -653,7 +745,9 @@ private class NgPaneDropdownPositionProvider(
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
-        val availableSize = IntSize(minOf(paneSize.width, windowSize.width), minOf(paneSize.height, windowSize.height))
+        val availableSize = paneSize?.let {
+            IntSize(minOf(it.width, windowSize.width), minOf(it.height, windowSize.height))
+        } ?: windowSize
         val signedOffset = if (layoutDirection == LayoutDirection.Ltr) horizontalOffset else -horizontalOffset
         val fromLeft = anchorBounds.left + signedOffset
         val fromRight = anchorBounds.right - popupContentSize.width + signedOffset
@@ -663,13 +757,18 @@ private class NgPaneDropdownPositionProvider(
             listOf(fromLeft, fromRight, edgeX)
         } else listOf(fromRight, fromLeft, edgeX)
         val x = candidates.firstOrNull { it in 0..maxX } ?: edgeX
-        val maxY = (availableSize.height - popupContentSize.height - margin).coerceAtLeast(0)
-        val minY = margin.coerceAtMost(maxY)
-        val below = anchorBounds.bottom + verticalOffset
-        val above = anchorBounds.top - popupContentSize.height + verticalOffset
-        val center = anchorBounds.top - popupContentSize.height / 2 + verticalOffset
-        val edgeY = if (anchorBounds.center.y < availableSize.height / 2) minY else maxY
-        val y = listOf(below, above, center).firstOrNull { it in minY..maxY } ?: edgeY
+        val maxY = availableSize.height - popupContentSize.height - margin
+        val y = if (maxY < margin) {
+            // 上下无法同时留足边距时，按 Material 下拉菜单的规则平分剩余空间。
+            Alignment.CenterVertically.align(popupContentSize.height, availableSize.height).coerceAtLeast(0)
+        } else {
+            val below = anchorBounds.bottom + verticalOffset
+            val above = anchorBounds.top - popupContentSize.height + verticalOffset
+            val halfHeight = Alignment.CenterVertically.align(0, popupContentSize.height)
+            val center = anchorBounds.top - halfHeight + verticalOffset
+            val edgeY = if (anchorBounds.center.y < availableSize.height / 2) margin else maxY
+            listOf(below, above, center).firstOrNull { it in margin..maxY } ?: edgeY
+        }
         val pivotX = when {
             x >= anchorBounds.right -> 0f
             x + popupContentSize.width <= anchorBounds.left -> 1f
@@ -699,6 +798,7 @@ private fun NgSideSlideExpandableActionMenu(
     width: Dp,
     rowMinHeight: Dp,
     menuContainerColor: Color?,
+    frostedSource: NgActionMenuHost?,
     properties: PopupProperties,
     endMargin: Dp,
     anchorGap: Dp,
@@ -764,7 +864,9 @@ private fun NgSideSlideExpandableActionMenu(
                     .width(width)
                     .height(maxHeight)
             ) {
-                Surface(
+                NgActionMenuSurface(
+                    frostedSource = frostedSource,
+                    cornerRadius = NgTheme.shapes.mediumDp.dp,
                     modifier = Modifier.fillMaxWidth(),
                     shape = shape,
                     color = menuContainerColor ?: ngDrawerContentCardColor(),
@@ -926,6 +1028,7 @@ private class NgBottomPointerShape(
     private val pointerHeight: Dp,
     private val pointerWidth: Dp,
     private val pointerEndOffset: Dp,
+    private val continuousRim: Boolean,
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -948,12 +1051,14 @@ private class NgBottomPointerShape(
                     cornerRadius = CornerRadius(radiusPx),
                 )
             )
-            moveTo(pointerCenterX - pointerWidthPx / 2f, bodyBottom - 1f)
-            lineTo(pointerCenterX, size.height)
-            lineTo(pointerCenterX + pointerWidthPx / 2f, bodyBottom - 1f)
-            close()
         }
-        return Outline.Generic(path)
+        // 玻璃要沿外轮廓描边，先合并尖角，避免在两个封闭图形的交界处画出横线。
+        val pointer = if (continuousRim) Path() else path
+        pointer.moveTo(pointerCenterX - pointerWidthPx / 2f, bodyBottom - 1f)
+        pointer.lineTo(pointerCenterX, size.height)
+        pointer.lineTo(pointerCenterX + pointerWidthPx / 2f, bodyBottom - 1f)
+        pointer.close()
+        return Outline.Generic(if (continuousRim) Path.combine(PathOperation.Union, path, pointer) else path)
     }
 }
 
@@ -1052,7 +1157,7 @@ private fun NgExpandableActionMenuRow(
                     )
                 } else if (item.iconRes != 0) {
                     Icon(
-                        painter = painterResource(item.iconRes),
+                        painter = ngActionMenuPainter(item.iconRes),
                         contentDescription = null,
                         tint = contentColor,
                         modifier = Modifier.size(item.leadingIconSize),
@@ -1074,7 +1179,7 @@ private fun NgExpandableActionMenuRow(
             Box(Modifier.size(CompactCheckSize)) {
                 if (item.checked) {
                     Icon(
-                        painter = painterResource(R.drawable.ng_ic_popup_compact_check),
+                        painter = ngActionMenuPainter(R.drawable.ng_ic_popup_compact_check),
                         contentDescription = null,
                         tint = Color(NgTheme.colors.primary).copy(alpha = contentColor.alpha),
                         modifier = Modifier.size(CompactCheckSize),
@@ -1084,7 +1189,7 @@ private fun NgExpandableActionMenuRow(
         } else if (item.checked && item.selectionStyle == NgMenuSelectionStyle.INDICATOR) {
             Spacer(Modifier.width(10.dp))
             Icon(
-                painter = painterResource(R.drawable.ng_ic_popup_selected),
+                painter = ngActionMenuPainter(R.drawable.ng_ic_popup_selected),
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(20.dp)
@@ -1097,7 +1202,7 @@ private fun NgExpandableActionMenuRow(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    painter = painterResource(
+                    painter = ngActionMenuPainter(
                         if (isExpanded) R.drawable.ic_arrow_down else R.drawable.ic_arrow_right
                     ),
                     contentDescription = null,

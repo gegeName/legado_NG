@@ -29,14 +29,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,19 +65,24 @@ import io.legado.app.R
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.ui.book.read.readFloatingGlassStyle
 import io.legado.app.ui.design.components.NgSurfaceVariant
+import io.legado.app.ui.design.components.compose.NgActionDialogSurface
+import io.legado.app.ui.design.components.compose.NgActionDialogTitle
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandle
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandleVariant
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgLazyListFastScroller
 import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgSearchBar
+import io.legado.app.ui.design.components.compose.NgSearchBarColorMode
 import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.NgSurface
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.design.theme.NgThemeSnapshot
@@ -162,6 +165,7 @@ internal fun ChangeBookSourceDialogContent(
             if (settingsActive) {
                 ChangeSourceSettingsContent(
                     settings = settings,
+                    dialogHeader = presentation != ChangeBookSourcePresentation.DRAWER,
                     blockSourceDialogs = blockSourceDialogs,
                     onBack = { settingsActive = false },
                     onToggleSameTypeOnly = onToggleSameTypeOnly,
@@ -173,6 +177,7 @@ internal fun ChangeBookSourceDialogContent(
                 )
             } else {
                 ChangeBookSourceTopBar(
+                    dialogHeader = presentation != ChangeBookSourcePresentation.DRAWER,
                     searching = searching,
                     query = query,
                     searchActive = searchActive,
@@ -285,22 +290,17 @@ internal fun ChangeBookSourceDialogContent(
         }
     }
     when (presentation) {
-        ChangeBookSourcePresentation.DIALOG -> Surface(
+        ChangeBookSourcePresentation.DIALOG,
+        ChangeBookSourcePresentation.READING_DIALOG -> NgActionDialogSurface(
             modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(22.dp),
-            color = Color(NgTheme.colors.surface),
-            content = content,
-        )
-
-        ChangeBookSourcePresentation.READING_DIALOG -> NgGlassSurface(
-            modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(22.dp),
-            style = readFloatingGlassStyle(),
+            style = if (presentation == ChangeBookSourcePresentation.READING_DIALOG) readFloatingGlassStyle() else null,
+            contentPadding = PaddingValues(0.dp),
         ) { content() }
 
         ChangeBookSourcePresentation.MANGA_DIALOG -> NgGlassSurface(
             modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
+            liquidCornerRadius = 24.dp,
             style = NgGlassDefaults.mangaPanelStyle(),
             role = NgMaterialRole.MANGA_PANEL,
         ) { content() }
@@ -314,6 +314,7 @@ internal fun ChangeBookSourceDialogContent(
 
 @Composable
 private fun ChangeBookSourceTopBar(
+    dialogHeader: Boolean,
     searching: Boolean,
     query: String,
     searchActive: Boolean,
@@ -334,7 +335,7 @@ private fun ChangeBookSourceTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(if (dialogHeader) 64.dp else 72.dp)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -344,7 +345,7 @@ private fun ChangeBookSourceTopBar(
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    painter = painterResource(R.drawable.ic_chevron_left_search),
                     contentDescription = stringResource(R.string.back),
                     tint = contentColor,
                     modifier = Modifier.size(24.dp),
@@ -359,6 +360,7 @@ private fun ChangeBookSourceTopBar(
                     .focusRequester(searchFocusRequester),
                 variant = NgSearchBarVariant.TOOLBAR,
                 containerColor = Color.Transparent,
+                colorMode = NgSearchBarColorMode.PANEL,
                 hideHintOnFocus = false,
             )
             return@Row
@@ -369,13 +371,13 @@ private fun ChangeBookSourceTopBar(
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                painter = painterResource(R.drawable.ic_chevron_left_search),
                 contentDescription = stringResource(R.string.back),
                 tint = contentColor,
                 modifier = Modifier.size(24.dp),
             )
         }
-        Spacer(Modifier.weight(1f))
+        if (!dialogHeader) Spacer(Modifier.weight(1f))
         IconButton(
             onClick = onSearchOpen,
             modifier = Modifier.size(48.dp),
@@ -385,6 +387,13 @@ private fun ChangeBookSourceTopBar(
                 contentDescription = stringResource(R.string.search),
                 tint = contentColor,
                 modifier = Modifier.size(20.dp),
+            )
+        }
+        if (dialogHeader) {
+            NgActionDialogTitle(
+                title = stringResource(R.string.book_change_source),
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
             )
         }
         IconButton(
@@ -401,6 +410,7 @@ private fun ChangeBookSourceTopBar(
             )
         }
         ChangeSourceMoreMenu(
+            dialogHeader = dialogHeader,
             settings = settings,
             onOpenSourceManage = onOpenSourceManage,
             onRefreshList = onRefreshList,
@@ -562,6 +572,7 @@ private fun ChangeBookSourceResultRow(
                     }
                 }
             }
+            if (!rememberNgMenuOpened(actionMenuExpanded)) return@Box
             NgExpandableActionMenu(
                 expanded = actionMenuExpanded,
                 onDismissRequest = { actionMenuExpanded = false },
@@ -576,7 +587,7 @@ private fun ChangeBookSourceResultRow(
                         SOURCE_ACTION_DELETE -> onAction(ChangeChapterSourceAction.DELETE)
                     }
                 },
-                width = 144.dp,
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                 menuContainerColor = Color(NgTheme.colors.cardContainer).copy(alpha = 1f),
             )
         }
@@ -598,28 +609,28 @@ private fun changeBookSourceActionMenuItems(): List<NgExpandableActionMenuItem> 
     NgExpandableActionMenuItem(
         SOURCE_ACTION_TOP,
         R.string.to_top,
-        R.drawable.ic_arrow_drop_up,
+        R.drawable.ic_menu_tabler_arrow_bar_to_up,
     ),
     NgExpandableActionMenuItem(
         SOURCE_ACTION_BOTTOM,
         R.string.to_bottom,
-        R.drawable.ic_arrow_down,
+        R.drawable.ic_menu_tabler_arrow_bar_to_down,
     ),
     NgExpandableActionMenuItem(
         SOURCE_ACTION_EDIT,
         R.string.edit_source,
-        R.drawable.ic_edit,
+        R.drawable.ic_menu_tabler_edit,
     ),
     NgExpandableActionMenuItem(
         SOURCE_ACTION_DISABLE,
         R.string.disable_source,
-        R.drawable.ic_baseline_close,
+        R.drawable.ic_menu_tabler_ban,
         dividerBefore = true,
     ),
     NgExpandableActionMenuItem(
         SOURCE_ACTION_DELETE,
         R.string.delete_source,
-        R.drawable.ic_outline_delete,
+        R.drawable.ic_book_info_delete,
     ),
 )
 

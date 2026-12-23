@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,20 +49,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.help.home.InstalledHomeWidgetSkin
 import io.legado.app.help.config.NgVisualSystem
 import io.legado.app.ui.config.NgThemeSheetActionButton
+import io.legado.app.ui.design.components.compose.NgConfirmationDialog
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgVisualSurface
 import io.legado.app.ui.design.components.compose.NgIconButton
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
+import io.legado.app.ui.design.components.compose.ngContentCardColor
+import io.legado.app.ui.design.components.compose.ngDeleteMessage
 import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
 import io.legado.app.ui.design.theme.NgTheme
 
@@ -118,7 +120,7 @@ internal fun HomeWidgetSuiteDrawer(
                 Box {
                     HomeWidgetSuiteHeaderButton(
                         icon = R.drawable.ic_grid_menu,
-                        iconSize = 21.dp,
+                        iconSize = 20.dp,
                         contentDescription = stringResource(R.string.more),
                         enabled = !busy,
                         onClick = { menu = !menu },
@@ -126,14 +128,15 @@ internal fun HomeWidgetSuiteDrawer(
                     NgExpandableActionMenu(
                         expanded = menu, onDismissRequest = { menu = false },
                         items = listOf(
-                            NgExpandableActionMenuItem(1, R.string.home_skin_manage, R.drawable.ic_edit,
+                            NgExpandableActionMenuItem(1, R.string.home_skin_manage, R.drawable.ic_menu_tabler_edit,
                                 enabled = skins.installed.isNotEmpty() && !managing && !busy),
-                            NgExpandableActionMenuItem(2, R.string.home_suite_get_more, R.drawable.ic_about_cloud_download),
+                            NgExpandableActionMenuItem(2, R.string.home_suite_get_more, R.drawable.ic_menu_tabler_download),
                         ),
                         variant = NgExpandableActionMenuVariant.END_ANCHORED_DROPDOWN,
                         offset = DpOffset(0.dp, 2.dp),
                         menuContainerColor = ngDrawerContentCardColor(),
                         properties = PopupProperties(focusable = true),
+                        widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                         onItemClick = {
                             menu = false
                             if (it.itemId == 1) managing = true else {
@@ -180,17 +183,16 @@ internal fun HomeWidgetSuiteDrawer(
         }
     }
     deleting?.let { skin ->
-        Dialog(onDismissRequest = { deleting = null }) {
-            NgDialog(title = stringResource(R.string.home_skin_delete), actions = {
-                NgDialogTextActionButton(stringResource(R.string.cancel), { deleting = null })
-                NgDialogTextActionButton(stringResource(R.string.delete), {
-                    deleting = null
-                    onDelete(skin)
-                })
-            }) {
-                Text(skin.name, color = Color(NgTheme.colors.onSurface))
-            }
-        }
+        NgConfirmationDialog(
+            title = stringResource(R.string.home_skin_delete),
+            message = LocalContext.current.ngDeleteMessage(skin.name),
+            confirmText = stringResource(R.string.delete),
+            onDismiss = { deleting = null },
+            onConfirm = {
+                deleting = null
+                onDelete(skin)
+            },
+        )
     }
 }
 
@@ -234,7 +236,7 @@ private fun HomeWidgetSuiteChoice(
     val shape = RoundedCornerShape(16.dp)
     val fontScale = LocalDensity.current.fontScale
     val name = LocalHomeWidgetSkins.current.installedStyle(style.styleId)?.name ?: stringResource(style.styleTitleRes)
-    Column(modifier.height(88.dp + 32.dp * fontScale).clip(shape).background(ngDrawerContentCardColor())
+    Column(modifier.height(88.dp + 32.dp * fontScale).clip(shape).background(ngContentCardColor())
         .border(1.5.dp, if (selected) primary else Color.Transparent, shape)
         .then(if (managing) Modifier else Modifier.selectable(
             selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect))

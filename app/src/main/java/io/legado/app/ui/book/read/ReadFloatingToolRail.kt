@@ -43,7 +43,6 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -58,11 +57,14 @@ import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.help.config.ReadThemeMode
 import io.legado.app.help.config.ReadFloatingTool
+import io.legado.app.ui.design.components.compose.NgFloatingActionMenuSurface
 import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgSlider
 import io.legado.app.ui.design.components.compose.NgSliderVariant
+import io.legado.app.ui.design.components.compose.ngActionMenuPainter
 import io.legado.app.ui.design.components.compose.popupVisibleBoundsInWindow
+import io.legado.app.ui.design.components.compose.rememberNgIconMenuWidth
 import io.legado.app.ui.design.theme.NgTheme
 import kotlin.math.roundToInt
 
@@ -645,29 +647,25 @@ private fun AiPanel(
         fontSize = 14.sp,
         fontWeight = FontWeight.Normal,
     )
-    val measurer = rememberTextMeasurer()
-    val width = with(LocalDensity.current) {
-        val labelWidth = maxOf(
-            measurer.measure(purify, labelStyle, maxLines = 1).size.width,
-            measurer.measure(characterCards, labelStyle, maxLines = 1).size.width,
-            measurer.measure(settings, labelStyle, maxLines = 1).size.width,
-        )
-        (labelWidth.toDp() + 52.dp).coerceAtLeast(140.dp)
-    }
-    NgGlassSurface(
+    val width = rememberNgIconMenuWidth(
+        labels = listOf(purify, characterCards, settings),
+        textStyle = labelStyle,
+        minWidth = 140.dp,
+    )
+    NgFloatingActionMenuSurface(
         modifier = modifier.width(width),
-        shape = RoundedCornerShape(12.dp),
+        cornerRadius = 12.dp,
         style = readFloatingGlassStyle(),
         contentPadding = PaddingValues(vertical = 4.dp)
     ) {
         AiActionRow(
-            iconRes = R.drawable.ic_ai_purify,
+            iconRes = R.drawable.ic_menu_tabler_sparkles,
             label = purify,
             width = width,
             onClick = onAiPurify
         )
         AiActionRow(
-            iconRes = R.drawable.ic_read_menu_characters,
+            iconRes = R.drawable.ic_menu_tabler_user_square,
             label = characterCards,
             width = width,
             onClick = onAiCharacterCards
@@ -677,7 +675,7 @@ private fun AiPanel(
             color = Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.16f),
         )
         AiActionRow(
-            iconRes = R.drawable.ic_read_aloud_mode_settings,
+            iconRes = R.drawable.ic_menu_tabler_settings,
             label = settings,
             width = width,
             onClick = onAiSettings
@@ -701,12 +699,12 @@ private fun AiActionRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            painter = painterResource(iconRes),
+            painter = ngActionMenuPainter(iconRes),
             contentDescription = null,
             modifier = Modifier.size(20.dp),
             tint = Color(NgTheme.colors.primary)
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
             text = label,
             color = Color(NgTheme.colors.onSurface),

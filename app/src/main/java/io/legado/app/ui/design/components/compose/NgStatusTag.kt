@@ -3,7 +3,6 @@ package io.legado.app.ui.design.components.compose
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -11,13 +10,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,19 +28,21 @@ import io.legado.app.R
 import io.legado.app.ui.design.components.NgStatusTagSpec
 import io.legado.app.ui.design.components.NgStatusTagStyle
 import io.legado.app.ui.design.components.NgStatusTagVariant
+import io.legado.app.ui.design.theme.NgColorMath
 import io.legado.app.ui.design.theme.NgTheme
 
 /** 与 View 版 NgStatusTagView 共用尺寸和语义的 Compose 状态标签。 */
 @Composable
 fun NgStatusTag(
     spec: NgStatusTagSpec,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     NgStatusTag(
         text = spec.text.toString(),
         variant = spec.variant,
         style = spec.style,
-        modifier = modifier
+        modifier = modifier,
+        highContrastTextAtNight = spec.highContrastTextAtNight,
     )
 }
 
@@ -64,6 +69,8 @@ fun NgStatusTag(
     modifier: Modifier = Modifier,
     style: NgStatusTagStyle = NgStatusTagStyle.REGULAR,
     wrapText: Boolean = false,
+    highContrastText: Boolean = false,
+    highContrastTextAtNight: Boolean = false,
 ) {
     val metrics = when (style) {
         NgStatusTagStyle.REGULAR -> TagMetrics(
@@ -102,12 +109,24 @@ fun NgStatusTag(
             lineHeight = 12
         )
     }
-    val (containerColor, contentColor) = tagColors(variant)
-    val height = if (wrapText) Modifier.heightIn(min = metrics.height.dp)
-        else Modifier.height(metrics.height.dp)
+    val (containerColor, labelColor) = tagColors(variant)
+    // 仅在调用方指定时增强标签文字，保留原有状态色相和底色。
+    val enhanceText = highContrastText || (highContrastTextAtNight && useStandardNightColors())
+    val contentColor = if (enhanceText) remember(containerColor, labelColor) {
+        val background = containerColor.toArgb()
+        val ink = labelColor.compositeOver(containerColor).toArgb()
+        if (NgColorMath.contrastRatio(ink, background) >= 4.5) {
+            labelColor
+        } else {
+            val amount = if (NgColorMath.isLight(background)) 0.30f else 0.60f
+            val stronger = NgColorMath.blend(ink, NgColorMath.contentColorFor(background), amount)
+            Color(NgColorMath.readableContentColor(background, stronger))
+        }
+    } else labelColor
+    // 单行标签也可以随字体增高。是否允许换行仍由 wrapText 决定。
     Box(
         modifier = modifier
-            .then(height)
+            .heightIn(min = metrics.height.dp)
             .defaultMinSize(minWidth = metrics.minWidth.dp)
             .clip(RoundedCornerShape(metrics.cornerRadius.dp))
             .background(containerColor)
@@ -118,6 +137,7 @@ fun NgStatusTag(
             text = text,
             color = contentColor,
             fontSize = metrics.textSize.sp,
+            fontWeight = FontWeight.Normal,
             lineHeight = metrics.lineHeight.sp,
             maxLines = if (wrapText) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis

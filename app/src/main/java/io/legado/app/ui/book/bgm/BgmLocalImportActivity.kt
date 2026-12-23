@@ -8,22 +8,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.unit.dp
 import io.legado.app.base.BaseActivity
-import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.help.bgm.*
+import io.legado.app.ui.design.components.compose.NgActionMenuHostBinding
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.utils.SelectDirectoryContract
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 
-class BgmLocalImportActivity : BaseActivity<ComposeActivityBinding>() {
-    override val binding by viewBinding(ComposeActivityBinding::inflate)
+class BgmLocalImportActivity : BaseActivity<NgActionMenuHostBinding>() {
+    override val binding by viewBinding(NgActionMenuHostBinding::inflate)
     override val bindNgToolbarMenu = false
     private val model by viewModels<BgmLocalImportViewModel>()
     private lateinit var preview: BgmPreviewController
@@ -32,7 +28,7 @@ class BgmLocalImportActivity : BaseActivity<ComposeActivityBinding>() {
         preview = BgmPreviewController(this)
         model.initialize(intent.getStringExtra(ROOT), intent.getStringExtra(RELOCATE), intent.getBooleanExtra(SCAN, false))
         binding.composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        binding.composeView.setContent { NgAppTheme {
+        binding.setContent { NgAppTheme {
             val state by model.state.collectAsState()
             val previewState by preview.state.collectAsState()
             var previewTrack by remember { mutableStateOf<MusicTrack?>(null) }
@@ -66,7 +62,12 @@ class BgmLocalImportActivity : BaseActivity<ComposeActivityBinding>() {
                     previewState.message, Toast.LENGTH_SHORT).show()
             }
             LaunchedEffect(state.path, state.recursive) { preview.stop() }
-            Box(Modifier.fillMaxSize()) {
+            val currentPreview = previewTrack?.takeIf {
+                it.key == previewState.trackKey && previewState.status in listOf(
+                    BgmPlaybackStatus.LOADING, BgmPlaybackStatus.PLAYING, BgmPlaybackStatus.PAUSED
+                )
+            }
+            BgmPreviewLayout(currentPreview, previewState, preview) {
                 BgmLocalImportScreen(state, previewState, model, back,
                     onChooseDirectory = {
                         if (state.selectedKeys.isNotEmpty()) confirmFolder = true else pickFolder()
@@ -78,11 +79,6 @@ class BgmLocalImportActivity : BaseActivity<ComposeActivityBinding>() {
                     } },
                     onAdd = { preview.stop(); model.addSelected() },
                     onExit = { preview.stop(); setResult(RESULT_OK); finish() })
-                previewTrack?.takeIf { it.key == previewState.trackKey && previewState.status in listOf(
-                    BgmPlaybackStatus.LOADING, BgmPlaybackStatus.PLAYING, BgmPlaybackStatus.PAUSED) }?.let { track ->
-                    BgmPreviewBar(track, previewState, preview,
-                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp))
-                }
             }
             if (confirmFolder) BgmConfirmDialog("更换目录", "更换目录将清空当前选择。", "更换",
                 onConfirm = { confirmFolder = false; pickFolder() }, onDismiss = { confirmFolder = false })

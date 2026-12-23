@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,12 +31,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.help.ai.AiChatEntryStyle
@@ -45,6 +44,11 @@ import io.legado.app.help.pet.*
 import io.legado.app.help.resource.PetManagementActions
 import io.legado.app.ui.design.components.NgButtonVariant
 import io.legado.app.ui.design.components.compose.*
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgDialogPanel
+import io.legado.app.ui.design.components.compose.NgMessageContent
+import io.legado.app.ui.design.components.compose.NgPanelAction
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.main.AiChatButtonView
 import kotlinx.coroutines.CancellationException
@@ -110,13 +114,13 @@ internal fun PetManagerScreen(
                             NgExpandableActionMenuItem(
                                 itemId = PET_MENU_IMPORT,
                                 titleRes = R.string.pet_import_package,
-                                iconRes = R.drawable.ic_theme_menu_import,
+                                iconRes = R.drawable.ic_menu_tabler_file_import,
                                 enabled = !state.busy,
                             ),
                             NgExpandableActionMenuItem(
                                 itemId = PET_MENU_GET,
                                 titleRes = R.string.pet_get_pets,
-                                iconRes = R.drawable.ic_theme_menu_download,
+                                iconRes = R.drawable.ic_menu_tabler_download,
                             ),
                         )
                     }
@@ -134,6 +138,7 @@ internal fun PetManagerScreen(
                         sideSlideEndMargin = 16.dp,
                         menuContainerColor = ngDrawerContentCardColor(),
                         properties = PopupProperties(focusable = true, clippingEnabled = false),
+                        widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                         onItemClick = { item ->
                             if (menuState.expanded) {
                                 menuState.close()
@@ -153,7 +158,7 @@ internal fun PetManagerScreen(
             role = NgMaterialRole.CONTENT,
             liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
             shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(containerColor = colorResource(R.color.ng_surface_card)),
+            style = NgGlassDefaults.contentCardStyle(),
         ) {
             NgFormSwitchRow(title = stringResource(R.string.ai_chat_entry_enabled), checked = state.enabled,
                 onCheckedChange = onEntryEnabledChanged, enabled = !state.loading && !state.busy,
@@ -178,9 +183,10 @@ internal fun PetManagerScreen(
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "builtin:button") {
-                    Surface(shape = RoundedCornerShape(NgTheme.shapes.largeDp.dp), color = colorResource(R.color.ng_surface_card)) {
+                    Surface(shape = RoundedCornerShape(NgTheme.shapes.largeDp.dp), color = colorResource(R.color.ng_content_card_surface)) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 70.dp), verticalAlignment = Alignment.CenterVertically) {
                             NgManagementListCard(title = "悬浮按钮", summary = "内置", modifier = Modifier.weight(1f),
+                                containerColor = Color.Transparent,
                                 titleFontWeight = FontWeight.Normal, leading = { FloatingButtonPreview() })
                             PetUseAction(active = state.enabled && state.selectedId == AiChatEntryStyle.BUTTON.id,
                                 enabled = state.enabled && !state.loading && !state.busy, onUse = onUseButton,
@@ -216,14 +222,18 @@ internal fun PetManagerScreen(
         )
     }
     state.records.firstOrNull { it.id == uninstallId }?.let { pet ->
-        Dialog(onDismissRequest = { if (!state.busy) uninstallId = null }) {
-            NgDialog(title = "卸载宠物", actions = {
-                PetButton("取消", { uninstallId = null }, Modifier.weight(1f), primary = false, enabled = !state.busy)
-                PetButton("卸载", { onUninstall(pet.id); uninstallId = null }, Modifier.weight(1f), enabled = !state.busy)
-            }) {
-                Text("卸载${pet.displayName()}？", color = Color(NgTheme.colors.onSurface))
-                if (state.selectedId == pet.id) Text("将切回悬浮按钮，保留入口开关状态。", color = Color(NgTheme.colors.onSurfaceVariant), modifier = Modifier.padding(top = 8.dp))
-            }
+        NgActionDialogWindow(onDismiss = { if (!state.busy) uninstallId = null }) {
+            NgMessageContent(
+                title = "卸载宠物",
+                message = "卸载${pet.displayName()}？",
+                confirmText = "卸载",
+                onConfirm = { onUninstall(pet.id); uninstallId = null },
+                cancelText = "取消",
+                onCancel = { uninstallId = null },
+                cancelEnabled = !state.busy,
+                confirmEnabled = !state.busy,
+                danger = true,
+            )
         }
     }
 }
@@ -232,9 +242,9 @@ internal fun PetManagerScreen(
 private fun PetRow(pet: PetLocalRecord, state: PetManagerState, onDetail: () -> Unit, onUse: () -> Unit, onAction: (Int) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val active = state.enabled && state.selectedId == pet.id && pet.status == PetLocalStatus.READY
-    Surface(shape = RoundedCornerShape(NgTheme.shapes.largeDp.dp), color = colorResource(R.color.ng_surface_card)) {
+    Surface(shape = RoundedCornerShape(NgTheme.shapes.largeDp.dp), color = colorResource(R.color.ng_content_card_surface)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 70.dp), verticalAlignment = Alignment.CenterVertically) {
-            NgManagementListCard(title = pet.displayName(),
+            NgManagementListCard(title = pet.displayName(), containerColor = Color.Transparent,
                 summary = pet.statusLabel() ?: "${pet.versionLabel()} · ${pet.originLabel()}",
                 modifier = Modifier.weight(1f), onClick = onDetail, titleFontWeight = FontWeight.Normal,
                 leading = { PetPreview(pet.id, state.revision, Modifier.size(56.dp)) { PetManagementActions.readPreview(pet.id) } })
@@ -243,15 +253,17 @@ private fun PetRow(pet: PetLocalRecord, state: PetManagerState, onDetail: () -> 
                 selectedWhileDisabled = state.selectedId == pet.id && !state.enabled, onUse = onUse)
             Box {
                 IconButton(onClick = { menu = true }, enabled = !state.busy, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.MoreVert, "${pet.displayName()}更多操作", tint = Color(NgTheme.colors.onSurface))
+                    Icon(painterResource(R.drawable.ic_more_vert), "${pet.displayName()}更多操作", Modifier.size(20.dp), tint = Color(NgTheme.colors.onSurface))
                 }
+                if (!rememberNgMenuOpened(menu)) return@Box
                 NgExpandableActionMenu(expanded = menu, onDismissRequest = { menu = false },
+                    widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                     items = listOf(
-                        NgExpandableActionMenuItem(1, 0, 0, title = "从文件更新"),
-                        NgExpandableActionMenuItem(2, 0, 0, title = "导出 ZIP", enabled = pet.status != PetLocalStatus.MISSING),
-                        NgExpandableActionMenuItem(3, 0, 0, title = "重新加载", enabled = active),
-                        NgExpandableActionMenuItem(4, 0, 0, title = "复制诊断"),
-                        NgExpandableActionMenuItem(5, 0, 0, title = "卸载", danger = true),
+                        NgExpandableActionMenuItem(1, 0, R.drawable.ic_menu_tabler_file_import, title = "从文件更新"),
+                        NgExpandableActionMenuItem(2, 0, R.drawable.ic_menu_tabler_file_type_zip, title = "导出 ZIP", enabled = pet.status != PetLocalStatus.MISSING),
+                        NgExpandableActionMenuItem(3, 0, R.drawable.ic_menu_tabler_refresh, title = "重新加载", enabled = active),
+                        NgExpandableActionMenuItem(4, 0, R.drawable.ic_menu_tabler_copy, title = "复制诊断"),
+                        NgExpandableActionMenuItem(5, 0, R.drawable.ic_book_info_delete, title = "卸载", danger = true),
                     ), onItemClick = { menu = false; onAction(it.itemId) })
             }
         }
@@ -361,25 +373,31 @@ private fun ImportDialog(candidate: PetImportCandidate, state: PetManagerState, 
     }
     val version = candidate.info?.versionName ?: candidate.manifest.versionCode.toString()
     val current = state.records.firstOrNull { it.id == state.selectedId }
-    Dialog(onDismissRequest = { if (!state.busy) dismiss() }) {
-        NgDialog(title = "${action}宠物", actions = {
-            PetButton("取消", dismiss, Modifier.weight(1f), primary = false, enabled = !state.busy)
-            PetButton(action, confirm, Modifier.weight(1f), enabled = !state.busy)
-        }) {
+    NgActionDialogWindow(onDismiss = { if (!state.busy) dismiss() }) {
+        NgDialogPanel(
+            title = "${action}宠物",
+            actions = listOf(
+                NgPanelAction("取消", dismiss, enabled = !state.busy),
+                NgPanelAction(action, confirm, enabled = !state.busy, variant = NgButtonVariant.PRIMARY),
+            ),
+            scrollBody = false,
+        ) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (previous == null) {
                     PetPreview(candidate, 0, Modifier.fillMaxWidth().height(150.dp), load = candidate::readPreview)
-                    Text(candidate.manifest.name, Modifier.align(Alignment.CenterHorizontally), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(NgTheme.colors.onSurface))
+                    Text(candidate.manifest.name, Modifier.align(Alignment.CenterHorizontally), fontSize = 22.sp,
+                        fontWeight = FontWeight.Medium, color = Color(NgTheme.colors.onSurface))
                     Text(listOfNotNull(version, candidate.info?.author).joinToString(" · "), Modifier.align(Alignment.CenterHorizontally), color = Color(NgTheme.colors.onSurfaceVariant))
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PetPreview(candidate, 0, Modifier.size(76.dp), load = candidate::readPreview)
                         Column(Modifier.padding(start = 12.dp)) {
-                            Text(candidate.manifest.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(NgTheme.colors.onSurface))
+                            Text(candidate.manifest.name, fontSize = 20.sp,
+                                fontWeight = FontWeight.Medium, color = Color(NgTheme.colors.onSurface))
                             Text("本地导入", color = Color(NgTheme.colors.onSurfaceVariant))
                         }
                     }
-                    Surface(color = colorResource(R.color.ng_surface_card), shape = RoundedCornerShape(12.dp)) {
+                    Surface(color = colorResource(R.color.ng_content_card_surface), shape = RoundedCornerShape(12.dp)) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Text("已安装"); Text(previous.versionLabel(), fontWeight = FontWeight.Bold, fontSize = 22.sp) }
@@ -425,12 +443,20 @@ private fun PetDetailDialog(
         if (state.successfulUseRequestId == useRequestId) dismiss()
     }
     var technical by rememberSaveable(pet.id) { mutableStateOf(false) }
-    Dialog(onDismissRequest = dismiss) {
-        NgDialog(title = pet.displayName(), actions = {
-            PetButton("卸载", uninstall, Modifier.weight(1f), primary = false, enabled = !state.busy)
-            PetButton("使用", { use(useRequestId) }, Modifier.weight(1f),
-                enabled = state.canUseFromDetail(pet.status))
-        }) {
+    NgActionDialogWindow(onDismiss = dismiss) {
+        NgDialogPanel(
+            title = pet.displayName(),
+            actions = listOf(
+                NgPanelAction("卸载", uninstall, enabled = !state.busy),
+                NgPanelAction(
+                    "使用",
+                    { use(useRequestId) },
+                    enabled = state.canUseFromDetail(pet.status),
+                    variant = NgButtonVariant.PRIMARY,
+                ),
+            ),
+            scrollBody = false,
+        ) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 key(pet.id, pet.sha256) {
                     PetPreview(

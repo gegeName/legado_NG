@@ -43,16 +43,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.data.entities.DictRule
+import io.legado.app.ui.design.components.compose.NgCheckbox
+import io.legado.app.ui.design.components.compose.NgCheckboxVariant
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFlatActionRail
-import io.legado.app.ui.design.components.compose.NgFlatActionRailItem
-import io.legado.app.ui.design.components.compose.NgFlatActionRailVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgGlassSurface
+import io.legado.app.ui.design.components.compose.NgManagementSelectionRow
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
 import io.legado.app.ui.design.components.compose.NgSearchBar
@@ -62,9 +62,9 @@ import io.legado.app.ui.design.components.compose.NgSwitchControlVariant
 import io.legado.app.ui.design.components.compose.ngDraggedItem
 import io.legado.app.ui.design.components.compose.ngReorderAfterLongPress
 import io.legado.app.ui.design.components.compose.ngSlideSelect
-import io.legado.app.ui.design.components.compose.rememberNgExpandableActionMenuContentWidth
 import io.legado.app.ui.design.components.compose.rememberNgLazyReorderState
 import io.legado.app.ui.design.components.compose.rememberNgLazySlideSelectState
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 
 private const val TOP_ACTION_ADD = 0x57300001
@@ -187,31 +187,31 @@ private fun DictRuleTopBar(
     val menuState = remember { NgPopupToggleState() }
     val menuItems = remember {
         listOf(
-            NgExpandableActionMenuItem(TOP_ACTION_ADD, R.string.add, R.drawable.ic_add),
+            NgExpandableActionMenuItem(TOP_ACTION_ADD, R.string.add, R.drawable.ic_menu_tabler_plus),
             NgExpandableActionMenuItem(
                 TOP_ACTION_IMPORT_LOCAL,
                 R.string.import_local,
-                R.drawable.ic_folder_open,
+                R.drawable.ic_menu_tabler_folder_open,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_IMPORT_ONLINE,
                 R.string.import_on_line,
-                R.drawable.ic_outline_cloud_24,
+                R.drawable.ic_menu_tabler_cloud_download,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_IMPORT_QR,
                 R.string.import_by_qr_code,
-                R.drawable.ic_scan,
+                R.drawable.ic_menu_tabler_qrcode,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_IMPORT_DEFAULT,
                 R.string.import_default_rule,
-                R.drawable.ic_restore,
+                R.drawable.ic_menu_tabler_restore,
             ),
             NgExpandableActionMenuItem(
                 TOP_ACTION_HELP,
                 R.string.help,
-                R.drawable.ic_help,
+                R.drawable.ic_menu_tabler_help,
                 dividerBefore = true,
             ),
         )
@@ -271,6 +271,7 @@ private fun DictRuleTopBar(
                         sideSlideEndMargin = 14.dp,
                         menuContainerColor = colorResource(R.color.ng_surface_card),
                         properties = PopupProperties(focusable = true, clippingEnabled = false),
+                        widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                         onItemClick = { item ->
                             menuState.close()
                             when (item.itemId) {
@@ -333,9 +334,7 @@ private fun DictRulePanel(
             modifier = Modifier.fillMaxSize(),
             role = NgMaterialRole.CONTENT,
             shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card),
-            ),
+            style = NgGlassDefaults.contentCardStyle(),
             liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
         ) {
             if (orderedRules.isEmpty()) {
@@ -418,7 +417,11 @@ private fun DictRuleRow(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NgFileSelectionCheckbox(checked = selected, onCheckedChange = onSelectionChange)
+            NgCheckbox(
+                checked = selected,
+                onCheckedChange = onSelectionChange,
+                variant = NgCheckboxVariant.RULE_LIST,
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -508,6 +511,7 @@ private fun DictRuleMoreAction(
                 modifier = Modifier.size(20.dp),
             )
         }
+        if (!rememberNgMenuOpened(menuState.expanded)) return@Box
         NgExpandableActionMenu(
             expanded = menuState.expanded,
             onDismissRequest = menuState::onDismissRequest,
@@ -515,12 +519,12 @@ private fun DictRuleMoreAction(
                 NgExpandableActionMenuItem(
                     ROW_ACTION_TOP,
                     R.string.to_top,
-                    R.drawable.ic_arrow_drop_up,
+                    R.drawable.ic_menu_tabler_arrow_bar_to_up,
                 ),
                 NgExpandableActionMenuItem(
                     ROW_ACTION_BOTTOM,
                     R.string.to_bottom,
-                    R.drawable.ic_arrow_down,
+                    R.drawable.ic_menu_tabler_arrow_bar_to_down,
                 ),
                 NgExpandableActionMenuItem(
                     ROW_ACTION_DELETE,
@@ -530,6 +534,7 @@ private fun DictRuleMoreAction(
                     danger = true,
                 ),
             ),
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
             onItemClick = { item ->
                 menuState.close()
                 when (item.itemId) {
@@ -560,17 +565,17 @@ private fun DictRuleBottomDock(
             NgExpandableActionMenuItem(
                 BATCH_ACTION_ENABLE,
                 R.string.enable_selection,
-                R.drawable.ic_check_circle_outline,
+                R.drawable.ic_menu_tabler_circle_check,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_DISABLE,
                 R.string.disable_selection,
-                R.drawable.ic_block_outline,
+                R.drawable.ic_menu_tabler_ban,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_EXPORT,
                 R.string.export_selection,
-                R.drawable.ic_export,
+                R.drawable.ic_menu_tabler_file_export,
             ),
             NgExpandableActionMenuItem(
                 BATCH_ACTION_DELETE,
@@ -581,8 +586,6 @@ private fun DictRuleBottomDock(
             ),
         )
     }
-    val menuWidth = rememberNgExpandableActionMenuContentWidth(menuItems)
-    val moreSegmentWidth = 220.dp / 3f
     NgGlassSurface(
         modifier = modifier.fillMaxWidth(),
         role = NgMaterialRole.CONTROL,
@@ -591,77 +594,36 @@ private fun DictRuleBottomDock(
             containerColor = colorResource(R.color.ng_bookshelf_manage_control_surface),
         ),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.dict_rule_selected_count, selectedCount),
-                modifier = Modifier.weight(1f),
-                color = Color(NgTheme.colors.onSurface),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        NgManagementSelectionRow(
+            status = stringResource(R.string.dict_rule_selected_count, selectedCount),
+            selectionEnabled = totalCount > 0,
+            moreEnabled = selectedCount > 0,
+            menuState = menuState,
+            onSelectAll = onSelectAll,
+            onInvertSelection = onInvertSelection,
+        ) { anchor ->
+            NgExpandableActionMenu(
+                expanded = menuState.expanded,
+                onDismissRequest = menuState::onDismissRequest,
+                items = menuItems,
+                onItemClick = { item ->
+                    menuState.close()
+                    when (item.itemId) {
+                        BATCH_ACTION_ENABLE -> onEnableSelection()
+                        BATCH_ACTION_DISABLE -> onDisableSelection()
+                        BATCH_ACTION_EXPORT -> onExportSelection()
+                        BATCH_ACTION_DELETE -> onDeleteSelection()
+                    }
+                },
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
+                rowMinHeight = 36.dp,
+                bottomPointerHeight = 8.dp,
+                bottomPointerWidth = 18.dp,
+                bottomPointerEndOffset = 12.dp + anchor.center,
+                menuContainerColor = colorResource(R.color.ng_surface_card),
+                bottomPointerAnchorX = anchor.center,
+                offset = DpOffset(x = 0.dp, y = (-8).dp),
             )
-            Box(modifier = Modifier.width(220.dp)) {
-                NgFlatActionRail(
-                    items = listOf(
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_select_all,
-                            label = stringResource(R.string.select_all),
-                            enabled = totalCount > 0,
-                        ),
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_refresh_black_24dp,
-                            label = stringResource(R.string.revert_selection),
-                            enabled = totalCount > 0,
-                        ),
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_more_horiz,
-                            label = stringResource(R.string.more),
-                            enabled = selectedCount > 0,
-                            emphasized = menuState.expanded,
-                        ),
-                    ),
-                    onItemClick = { index ->
-                        when (index) {
-                            0 -> onSelectAll()
-                            1 -> onInvertSelection()
-                            else -> menuState.onAnchorClick()
-                        }
-                    },
-                    variant = NgFlatActionRailVariant.INLINE_DIVIDED,
-                    trailingOverlay = {
-                        NgExpandableActionMenu(
-                            expanded = menuState.expanded,
-                            onDismissRequest = menuState::onDismissRequest,
-                            items = menuItems,
-                            onItemClick = { item ->
-                                menuState.close()
-                                when (item.itemId) {
-                                    BATCH_ACTION_ENABLE -> onEnableSelection()
-                                    BATCH_ACTION_DISABLE -> onDisableSelection()
-                                    BATCH_ACTION_EXPORT -> onExportSelection()
-                                    BATCH_ACTION_DELETE -> onDeleteSelection()
-                                }
-                            },
-                            width = menuWidth,
-                            rowMinHeight = 36.dp,
-                            bottomPointerHeight = 8.dp,
-                            bottomPointerWidth = 18.dp,
-                            bottomPointerEndOffset = 12.dp + moreSegmentWidth / 2f,
-                            menuContainerColor = colorResource(R.color.ng_surface_card),
-                            offset = DpOffset(
-                                x = 12.dp + moreSegmentWidth - menuWidth,
-                                y = (-8).dp,
-                            ),
-                        )
-                    },
-                )
-            }
         }
     }
 }

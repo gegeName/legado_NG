@@ -1,5 +1,6 @@
 package io.legado.app.ui.design.components.compose
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -30,7 +32,9 @@ import androidx.compose.ui.graphics.drawscope.DrawStyle
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.help.config.NgDrawerAppearanceConfig
@@ -77,6 +81,45 @@ fun NgGlassSurface(
         materialViewport = materialViewport,
         content = content,
     )
+}
+
+/** 文件目录等整块列表共用一个玻璃面。日间保留原卡片的形状和投影。 */
+@Composable
+internal fun NgListPanel(
+    modifier: Modifier,
+    shadowElevation: Dp = NgTheme.effects.cardElevationDp.dp,
+    content: @Composable () -> Unit,
+) {
+    val radius = NgTheme.shapes.mediumDp.dp
+    val shape = RoundedCornerShape(radius)
+    if (NgTheme.snapshot.isDark && !NgTheme.snapshot.isEInk) {
+        NgVisualSurface(
+            modifier = modifier,
+            role = NgMaterialRole.CONTENT,
+            cornerRadius = radius,
+            shape = shape,
+            style = NgGlassDefaults.contentCardStyle(),
+        ) { content() }
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = colorResource(R.color.ng_surface_card),
+            shadowElevation = shadowElevation,
+            content = content,
+        )
+    }
+}
+
+/** 密集列表只在已有裁剪层内绘制渐变，不为每一行创建背景采样层。 */
+@Composable
+internal fun Modifier.ngListCardBackground(color: Color): Modifier {
+    if (!NgTheme.snapshot.isDark || NgTheme.snapshot.isEInk ||
+        (color != colorResource(R.color.ng_content_card_surface) &&
+            color != colorResource(R.color.ng_translucent_management_card_surface))
+    ) return background(color)
+    val bottom = colorResource(R.color.ng_content_card_bottom).copy(alpha = color.alpha)
+    return background(remember(color, bottom) { Brush.linearGradient(listOf(color, bottom)) })
 }
 
 @Composable
@@ -232,6 +275,22 @@ object NgGlassDefaults {
             )
         }
     }
+
+    /** 普通内容面板沿用详情页的玻璃边缘，比封面页多遮挡一层背景以便连续阅读。 */
+    @Composable
+    fun contentCardStyle(): NgGlassStyle {
+        val base = bookDetailStyle(colorResource(R.color.ng_content_card_surface))
+        val bottom = colorResource(R.color.ng_content_card_bottom)
+        return remember(base, bottom) {
+            if (base.containerBottom == bottom) base else base.copy(containerBottom = bottom)
+        }
+    }
+
+    /** 原本使用中性大面板的目录、书签和阅读记录，保留各自日间材质。 */
+    @Composable
+    fun listPanelStyle(): NgGlassStyle = if (NgTheme.snapshot.isDark && !NgTheme.snapshot.isEInk) {
+        contentCardStyle()
+    } else neutralStyle()
 
     /** 与书籍详情页内容卡一致的奶白玻璃材质。 */
     @Composable
@@ -627,6 +686,17 @@ internal fun Modifier.ngGlassLayer(
     style: NgGlassStyle,
     materialViewport: NgGlassMaterialViewport?,
 ): Modifier = drawWithCache {
+    onDrawBehind(ngGlassLayerPainter(shape, style, materialViewport, size, layoutDirection))
+}
+
+/** Compose 和原生 PopupWindow 共用同一套缓存笔刷及绘制顺序。 */
+internal fun Density.ngGlassLayerPainter(
+    shape: Shape,
+    style: NgGlassStyle,
+    materialViewport: NgGlassMaterialViewport?,
+    size: Size,
+    layoutDirection: LayoutDirection,
+): DrawScope.() -> Unit {
     val outline = shape.createOutline(size, layoutDirection, this)
     val geometry = (shape as? NgSegmentedGlassShape)?.createGlassGeometry(size, layoutDirection, this)
     val outlinePath = when (outline) {
@@ -699,7 +769,7 @@ internal fun Modifier.ngGlassLayer(
         end = diagonalEnd
     )
 
-    onDrawBehind {
+    return {
         drawGlassOutline(outline, outlinePath, containerBrush, geometry = geometry)
         if (style.accentGlow.alpha > 0f) {
             drawGlassOutline(outline, outlinePath, accentBrush, geometry = geometry)

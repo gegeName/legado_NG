@@ -21,6 +21,8 @@ import io.legado.app.utils.putPrefLong
 import io.legado.app.utils.putPrefString
 import io.legado.app.utils.removePref
 import io.legado.app.utils.toastOnUi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import splitties.init.appCtx
 import java.net.InetAddress
 
@@ -103,6 +105,7 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         when (key) {
+            PreferKey.readAloudWorkerCount, null -> workerCountUpdates.value = readAloudWorkerCount
             PreferKey.enableReadRecord -> ReadingRecordTracker.setEnabled(enableReadRecord)
             PreferKey.editFontScale -> editFontScale = appCtx.getPrefInt(PreferKey.editFontScale, 16)
             PreferKey.editNonPrintable -> editNonPrintable = appCtx.getPrefInt(PreferKey.editNonPrintable, 0)
@@ -753,36 +756,6 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefString(PreferKey.ttsEngine, value)
         }
 
-    var multiRoleTtsEngineId: String?
-        get() = appCtx.getPrefString(PreferKey.multiRoleTtsEngineId)
-        set(value) {
-            appCtx.putPrefString(PreferKey.multiRoleTtsEngineId, value)
-        }
-
-    var defaultNarratorTtsEngineId: String?
-        get() = appCtx.getPrefString(PreferKey.defaultNarratorTtsEngineId)
-        set(value) {
-            appCtx.putPrefString(PreferKey.defaultNarratorTtsEngineId, value)
-        }
-
-    var defaultNarratorTtsVoiceId: String?
-        get() = appCtx.getPrefString(PreferKey.defaultNarratorTtsVoiceId)
-        set(value) {
-            appCtx.putPrefString(PreferKey.defaultNarratorTtsVoiceId, value)
-        }
-
-    var defaultDialogueMaleTtsVoiceId: String?
-        get() = appCtx.getPrefString(PreferKey.defaultDialogueMaleTtsVoiceId)
-        set(value) {
-            appCtx.putPrefString(PreferKey.defaultDialogueMaleTtsVoiceId, value)
-        }
-
-    var defaultDialogueFemaleTtsVoiceId: String?
-        get() = appCtx.getPrefString(PreferKey.defaultDialogueFemaleTtsVoiceId)
-        set(value) {
-            appCtx.putPrefString(PreferKey.defaultDialogueFemaleTtsVoiceId, value)
-        }
-
     var webPort: Int
         get() = appCtx.getPrefInt(PreferKey.webPort, 1122)
         set(value) {
@@ -914,6 +887,9 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         get() = normalizeReadAloudWorkerCount(
             appCtx.getPrefString(PreferKey.readAloudWorkerCount, "3")
         )
+
+    private val workerCountUpdates = MutableStateFlow(readAloudWorkerCount)
+    internal val readAloudWorkerCounts = workerCountUpdates.asStateFlow()
 
     val skipReadAloudChapterTitle
         get() = appCtx.getPrefBoolean(PreferKey.skipReadAloudChapterTitle, false)

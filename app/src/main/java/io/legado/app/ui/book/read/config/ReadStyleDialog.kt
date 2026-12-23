@@ -1,37 +1,22 @@
 package io.legado.app.ui.book.read.config
 
 import android.content.DialogInterface
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.ViewTreeObserver
-import android.view.WindowManager
 import androidx.activity.ComponentDialog
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -68,18 +53,13 @@ import io.legado.app.ui.book.read.ReadDrawerContentTheme
 import io.legado.app.ui.book.read.ReadDrawerStyle
 import io.legado.app.ui.book.read.ReadFloatingAppearanceState
 import io.legado.app.ui.book.read.aloud.ReadAloudMiniPlayer
+import io.legado.app.ui.book.read.readFloatingGlassStyle
 import io.legado.app.ui.design.components.compose.LocalNgDrawerContentCardAlpha
-import io.legado.app.ui.design.components.compose.NgDismissibleDrawer
-import io.legado.app.ui.design.components.NgButtonVariant
-import io.legado.app.ui.design.components.NgDialogVariant
-import io.legado.app.ui.design.components.compose.LocalNgDialogColorMode
-import io.legado.app.ui.design.components.compose.NgDialogColorMode
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgFormActionButton
-import io.legado.app.ui.design.components.compose.NgFormField
-import io.legado.app.ui.design.components.compose.NgFormFieldVariant
+import io.legado.app.ui.design.components.compose.NgInputDialogContent
+import io.legado.app.ui.design.components.compose.ngDeleteMessage
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.font.FontSelectDialog
+import io.legado.app.ui.widget.dialog.NgBottomDrawerDialogFragment
 import io.legado.app.utils.ChineseUtils
 import io.legado.app.utils.CreateDocumentContract
 import io.legado.app.utils.SelectFileContract
@@ -142,7 +122,7 @@ private fun showReadStyleAdjust(
     }.show(manager, returnTag ?: ReadStyleDialog::class.java.simpleName)
 }
 
-class ReadStyleDialog : BaseComposeDialogFragment() {
+class ReadStyleDialog : NgBottomDrawerDialogFragment() {
 
     companion object {
         fun forFloating() = ReadStyleDialog().apply {
@@ -176,7 +156,6 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
     }
 
     private val callBack get() = activity as? ReadBookActivity
-    private lateinit var composeView: ComposeView
     private var page by mutableStateOf(ReadStylePage.PRESET)
     private var floatingTab = FloatingSettingsTab.COLOR
     private var screenState by mutableStateOf<ReadStyleUiState?>(null)
@@ -312,17 +291,6 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
 
     override fun onStart() {
         super.onStart()
-        dialog?.window?.run {
-            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setBackgroundDrawableResource(R.color.transparent)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            decorView.setPadding(0, 0, 0, 0)
-            attributes = attributes.apply {
-                dimAmount = 0.0f
-                gravity = Gravity.BOTTOM
-            }
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
         if (childFragmentManager.fragments.any { it is ReadingBackgroundDialog && it.isAdded }) dialog?.hide()
     }
 
@@ -331,49 +299,33 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
         super.onDestroy()
     }
 
-    override fun onFragmentCreated(view: View, savedInstanceState: Bundle?) {
+    override fun createDrawerContent(): @Composable () -> Unit {
         (activity as ReadBookActivity).bottomDialog++
-        composeView = view as ComposeView
-        composeView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         refreshUi()
-        composeView.apply {
-            setViewCompositionStrategy(
-                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
-            )
-            setContent {
-                screenState?.let { state ->
-                    val primaryStrength = ReadFloatingAppearanceState.primaryStrengthPercent
-                    val colorStyle = ReadFloatingAppearanceState.colorStyle
-                    val baseSnapshot = ReadDrawerStyle.themeSnapshot(
-                        context = requireContext(),
-                        primaryStrengthPercent = primaryStrength,
-                        colorStyle = colorStyle,
-                    )
-                    ReadDrawerContentTheme(
-                        snapshot = baseSnapshot,
-                        primaryStrengthPercent = primaryStrength,
+        return {
+            screenState?.let { state ->
+                val primaryStrength = ReadFloatingAppearanceState.primaryStrengthPercent
+                val colorStyle = ReadFloatingAppearanceState.colorStyle
+                val baseSnapshot = ReadDrawerStyle.themeSnapshot(
+                    context = requireContext(),
+                    primaryStrengthPercent = primaryStrength,
+                    colorStyle = colorStyle,
+                )
+                ReadDrawerContentTheme(
+                    snapshot = baseSnapshot,
+                    primaryStrengthPercent = primaryStrength,
+                ) {
+                    CompositionLocalProvider(
+                        LocalNgDrawerContentCardAlpha provides
+                            ReadFloatingAppearanceConfig.surfaceAlpha(state.editorFloatingTransparency),
                     ) {
-                        CompositionLocalProvider(
-                            LocalNgDrawerContentCardAlpha provides
-                                ReadFloatingAppearanceConfig.surfaceAlpha(state.editorFloatingTransparency),
-                        ) {
-                            val viewport = if (page == ReadStylePage.FLOATING_COLOR || page.isAnyColorEditorPage()) {
-                                Modifier.heightIn(max = rememberColorDrawerViewportHeight(composeView))
-                            } else {
-                                Modifier
-                            }
-                            Box(viewport) {
-                                NgDismissibleDrawer(onDismiss = { dismissAllowingStateLoss() }) {
-                                    ReadStyleScreen(
-                                        page = page,
-                                        state = state,
-                                        contentColor = Color(NgTheme.colors.onSurface),
-                                        accentColor = Color(NgTheme.colors.secondary),
-                                        actions = createActions(),
-                                    )
-                                }
-                            }
-                        }
+                        ReadStyleScreen(
+                            page = page,
+                            state = state,
+                            contentColor = Color(NgTheme.colors.onSurface),
+                            accentColor = Color(NgTheme.colors.secondary),
+                            actions = createActions(),
+                        )
                     }
                 }
             }
@@ -585,8 +537,8 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
             ReadBookConfig.fullLineUnderlineEnabled = enabled
             refreshFullLineUnderlineState()
         },
-        onFullLineUnderlineDashedChanged = { dashed ->
-            ReadBookConfig.dottedLine = dashed
+        onFullLineUnderlineStyleChanged = { style ->
+            ReadBookConfig.fullLineUnderlineStyle = style
             refreshFullLineUnderlineState()
         },
         onFullLineUnderlineColorChanged = { color ->
@@ -924,62 +876,58 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
         )
         presetNameDialog = showReadComposeDialog(requireContext(), onDismiss = { presetNameDialog = null }) { dismiss ->
             var name by remember { mutableStateOf(initialName) }
-            CompositionLocalProvider(LocalNgDialogColorMode provides NgDialogColorMode.INHERIT_HOST) {
-                NgDialog(
-                    title = if (target == null) "新建预设" else "重命名预设",
-                    variant = NgDialogVariant.FORM_EDITOR,
-                    titleFontSize = 20.sp,
-                    titleFontWeight = FontWeight.Medium,
-                    titleLineHeight = 24.sp,
-                    actions = {
-                        NgFormActionButton("取消", onClick = dismiss, modifier = Modifier.weight(1f))
-                        NgFormActionButton("确定", onClick = {
-                            val validTarget = target == null || if (onlyThisBook) {
-                                ReadBookConfig.durConfig === target
-                            } else {
-                                ReadBookConfig.configList.any { it === target }
-                            }
-                            if (ownerUrl != ReadBook.book?.bookUrl || onlyThisBook != ReadBookConfig.onlyThisBook || !validTarget) {
-                                dismiss()
-                                toastOnUi("阅读状态已变化，请重试")
-                            } else {
-                                val trimmed = name.trim()
-                                if (target == null) {
-                                    val newIndex = ReadBookConfig.createStyle(ReadBookConfig.Config(
-                                        name = trimmed,
-                                        bgStr = "新羊皮纸.jpg",
-                                        readFloatingTransparency = 0,
-                                        readFloatingPrimaryStrength = 100,
-                                    ))
-                                    if (onlyThisBook) {
-                                        ReadFloatingAppearanceState.refreshFromConfig()
-                                        refreshUi()
-                                        notifyPresetRestored()
-                                    } else {
-                                        changeBgTextConfig(newIndex)
-                                        ReadBookConfig.save()
-                                    }
-                                } else {
-                                    target.name = trimmed
-                                    ReadBookConfig.save()
-                                    refreshUi()
-                                }
-                                dismiss()
-                            }
-                        }, modifier = Modifier.weight(1f), enabled = name.isNotBlank(), variant = NgButtonVariant.PRIMARY)
-                    },
-                ) {
-                    NgFormField(
-                        label = getString(R.string.read_style_name),
-                        value = name,
-                        onValueChange = { name = it },
-                        variant = NgFormFieldVariant.DIALOG_UNDERLINE,
-                        autoFocus = true,
-                    )
-                    if (target == null && onlyThisBook) {
-                        Text("确认后将替换当前本书预设", Modifier.padding(top = 8.dp),
-                            color = Color(NgTheme.colors.onSurfaceVariant), fontSize = 12.sp)
+            NgInputDialogContent(
+                title = if (target == null) "新建预设" else "重命名预设",
+                value = name,
+                onValueChange = { name = it },
+                autoFocus = true,
+                cancelText = "取消",
+                confirmText = "确定",
+                confirmEnabled = name.isNotBlank(),
+                style = readFloatingGlassStyle(),
+                onCancel = dismiss,
+                onConfirm = {
+                    val validTarget = target == null || if (onlyThisBook) {
+                        ReadBookConfig.durConfig === target
+                    } else {
+                        ReadBookConfig.configList.any { it === target }
                     }
+                    if (ownerUrl != ReadBook.book?.bookUrl || onlyThisBook != ReadBookConfig.onlyThisBook || !validTarget) {
+                        dismiss()
+                        toastOnUi("阅读状态已变化，请重试")
+                    } else {
+                        val trimmed = name.trim()
+                        if (target == null) {
+                            val newIndex = ReadBookConfig.createStyle(ReadBookConfig.Config(
+                                name = trimmed,
+                                bgStr = "新羊皮纸.jpg",
+                                readFloatingTransparency = 0,
+                                readFloatingPrimaryStrength = 100,
+                            ))
+                            if (onlyThisBook) {
+                                ReadFloatingAppearanceState.refreshFromConfig()
+                                refreshUi()
+                                notifyPresetRestored()
+                            } else {
+                                changeBgTextConfig(newIndex)
+                                ReadBookConfig.save()
+                            }
+                        } else {
+                            target.name = trimmed
+                            ReadBookConfig.save()
+                            refreshUi()
+                        }
+                        dismiss()
+                    }
+                },
+            ) {
+                if (target == null && onlyThisBook) {
+                    Text(
+                        text = "确认后将替换当前本书预设",
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = Color(NgTheme.colors.onSurfaceVariant),
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
@@ -1247,7 +1195,7 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
 
     private fun currentFullLineUnderlineState() = FullLineUnderlineUiState(
         enabled = ReadBookConfig.fullLineUnderlineEnabled,
-        dashed = ReadBookConfig.dottedLine,
+        style = ReadBookConfig.fullLineUnderlineStyle,
         color = ReadBookConfig.config.underlineColorForMode(presetEditorMode),
         width = ReadBookConfig.underlineHeight.coerceIn(1, 20),
         offset = ReadBookConfig.underlinePadding.coerceIn(0, 20),
@@ -1571,15 +1519,13 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
         }
         val target = ReadBookConfig.configList.getOrNull(index) ?: return
         val name = target.name.ifBlank { getString(R.string.text) }
-        showReadConfirmDialog(
+        showReadActionConfirmation(
             context = requireContext(),
-            title = getString(R.string.delete),
-            message = getString(R.string.sure_del_any, name),
-            confirmLabel = getString(R.string.ok),
-            cancelLabel = getString(R.string.cancel),
+            title = getString(R.string.ng_delete_preset),
+            message = requireContext().ngDeleteMessage(name),
             onConfirm = {
                 val currentIndex = ReadBookConfig.configList.indexOfFirst { it === target }
-                if (currentIndex < 0) return@showReadConfirmDialog
+                if (currentIndex < 0) return@showReadActionConfirmation
                 if (ReadBookConfig.deleteStyle(currentIndex)) {
                     ReadBookConfig.save()
                     editorBackgroundCache = null
@@ -1604,18 +1550,20 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
         val target = if (onlyThisBook && index == -1) ReadBookConfig.durConfig
             else ReadBookConfig.configList.getOrNull(index) ?: return
         val ownerUrl = ReadBook.book?.bookUrl
-        showReadConfirmDialog(
+        showReadActionConfirmation(
             context = requireContext(),
-            title = "恢复默认",
-            message = "将「${target.name.ifBlank { getString(R.string.text) }}」恢复为默认配置？",
-            confirmLabel = getString(R.string.yes),
-            cancelLabel = getString(R.string.no),
+            title = getString(R.string.ng_restore_preset),
+            message = getString(
+                R.string.ng_restore_preset_confirm,
+                target.name.ifBlank { getString(R.string.text) },
+            ),
+            confirmLabel = getString(R.string.menu_restore),
             onConfirm = {
-                if (ownerUrl != ReadBook.book?.bookUrl || onlyThisBook != ReadBookConfig.onlyThisBook) return@showReadConfirmDialog
+                if (ownerUrl != ReadBook.book?.bookUrl || onlyThisBook != ReadBookConfig.onlyThisBook) return@showReadActionConfirmation
                 val currentIndex = if (onlyThisBook) {
-                    if (ReadBookConfig.durConfig === target) -1 else return@showReadConfirmDialog
+                    if (ReadBookConfig.durConfig === target) -1 else return@showReadActionConfirmation
                 } else ReadBookConfig.configList.indexOfFirst { it === target }
-                if (!onlyThisBook && currentIndex < 0) return@showReadConfirmDialog
+                if (!onlyThisBook && currentIndex < 0) return@showReadActionConfirmation
                 val affectsCurrent = currentIndex == ReadBookConfig.styleSelect
                 if (ReadBookConfig.restorePresetDefault(currentIndex)) {
                     editorBackgroundCache = null
@@ -1631,12 +1579,11 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
     }
 
     private fun confirmRestoreAllPresets() {
-        showReadConfirmDialog(
+        showReadActionConfirmation(
             context = requireContext(),
             title = getString(R.string.read_style_restore_all),
             message = getString(R.string.read_style_restore_all_confirm),
-            confirmLabel = getString(R.string.yes),
-            cancelLabel = getString(R.string.no),
+            confirmLabel = getString(R.string.ng_clear_and_restore),
             onConfirm = {
                 if (ReadBookConfig.restoreAllDefaults()) {
                     editorBackgroundCache = null
@@ -1711,15 +1658,10 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
 
             HighlightBatchAction.DELETE -> {
                 val selectedIds = selectedRules.mapTo(hashSetOf()) { it.id }
-                showReadConfirmDialog(
+                showReadActionConfirmation(
                     context = requireContext(),
-                    title = getString(R.string.delete),
-                    message = getString(
-                        R.string.read_highlight_delete_selected_confirm,
-                        selectedIds.size,
-                    ),
-                    confirmLabel = getString(R.string.delete),
-                    cancelLabel = getString(R.string.cancel),
+                    title = getString(R.string.ng_delete_highlight),
+                    message = getString(R.string.read_highlight_delete_selected_confirm, selectedIds.size),
                     onConfirm = {
                         val remaining = currentRules().filterNot { it.id in selectedIds }
                         clearHighlightSelection(refresh = false)
@@ -1803,12 +1745,10 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
     private fun deleteHighlightDraft() {
         val draft = highlightDraft ?: return
         if (editingHighlightIndex == null) return
-        showReadConfirmDialog(
+        showReadActionConfirmation(
             context = requireContext(),
-            title = getString(R.string.delete),
-            message = getString(R.string.sure_del_any, draft.name),
-            confirmLabel = getString(R.string.delete),
-            cancelLabel = getString(R.string.cancel),
+            title = getString(R.string.ng_delete_highlight),
+            message = requireContext().ngDeleteMessage(draft.name),
             onConfirm = {
                 val updated = currentRules().filterNot { it.id == draft.id }
                 clearHighlightDraft()
@@ -1820,12 +1760,10 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
 
     private fun confirmDeleteHighlight(id: String) {
         val rule = currentRules().firstOrNull { it.id == id } ?: return
-        showReadConfirmDialog(
+        showReadActionConfirmation(
             context = requireContext(),
-            title = getString(R.string.delete),
-            message = getString(R.string.sure_del_any, rule.name.ifBlank { rule.pattern }),
-            confirmLabel = getString(R.string.delete),
-            cancelLabel = getString(R.string.cancel),
+            title = getString(R.string.ng_delete_highlight),
+            message = requireContext().ngDeleteMessage(rule.name.ifBlank { rule.pattern }),
             onConfirm = { applyHighlightRules(currentRules().filterNot { it.id == id }) },
         )
     }
@@ -1833,12 +1771,11 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
     private fun confirmRestoreHighlight(id: String) {
         val defaultRule = DefaultData.readHighlightRules.firstOrNull { it.id == id } ?: return
         val currentRule = currentRules().firstOrNull { it.id == id } ?: return
-        showReadConfirmDialog(
+        showReadActionConfirmation(
             context = requireContext(),
-            title = getString(R.string.restore_default),
+            title = getString(R.string.ng_restore_highlight),
             message = getString(R.string.read_highlight_restore_one_confirm, currentRule.name.ifBlank { defaultRule.name }),
             confirmLabel = getString(R.string.menu_restore),
-            cancelLabel = getString(R.string.cancel),
             onConfirm = {
                 if (currentRules().any { it.id == id }) {
                     val result = ReadHighlightRuleStore.restoreBuiltIn(listOf(defaultRule))
@@ -1853,12 +1790,11 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
     }
 
     private fun confirmRestoreBuiltInHighlights() {
-        showReadConfirmDialog(
+        showReadActionConfirmation(
             context = requireContext(),
             title = getString(R.string.read_highlight_restore_built_in),
             message = getString(R.string.read_highlight_restore_built_in_confirm),
             confirmLabel = getString(R.string.menu_restore),
-            cancelLabel = getString(R.string.cancel),
             onConfirm = {
                 val result = ReadHighlightRuleStore.restoreBuiltIn(DefaultData.readHighlightRules)
                 refreshUi()
@@ -2070,27 +2006,6 @@ private fun ReadStylePage.isHighlightColorEditorPage(): Boolean = when (this) {
 private fun ReadStylePage.isAnyColorEditorPage(): Boolean =
     isPresetColorEditorPage() || isHighlightColorEditorPage() ||
         this == ReadStylePage.EDIT_UNDERLINE_COLOR
-
-@Composable
-private fun rememberColorDrawerViewportHeight(view: View): Dp {
-    var visibleHeightPx by remember(view) { mutableIntStateOf(0) }
-    DisposableEffect(view) {
-        val frame = Rect()
-        val listener = ViewTreeObserver.OnGlobalLayoutListener {
-            // WRAP_CONTENT 会先按屏幕高度试测。使用窗口可见区域的高度，
-            // 避免试测把颜色列表的滚动上限临时缩到零。
-            view.getWindowVisibleDisplayFrame(frame)
-            visibleHeightPx = frame.height().coerceAtLeast(0)
-        }
-        val observer = view.viewTreeObserver
-        observer.addOnGlobalLayoutListener(listener)
-        listener.onGlobalLayout()
-        onDispose {
-            if (observer.isAlive) observer.removeOnGlobalLayoutListener(listener)
-        }
-    }
-    return if (visibleHeightPx > 0) with(LocalDensity.current) { visibleHeightPx.toDp() } else Dp.Infinity
-}
 
 private fun ReadStylePage.isEditorPage(): Boolean =
     this == ReadStylePage.EDIT || isPresetColorEditorPage() ||

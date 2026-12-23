@@ -25,8 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,8 +51,9 @@ import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.model.BookCover
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgCheckbox
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
-import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
+import io.legado.app.ui.design.components.compose.ngContentCardColor
 import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import io.legado.app.ui.design.components.compose.NgFormMultilineField
 import io.legado.app.ui.design.components.compose.NgFormMultilineFieldVariant
@@ -220,7 +219,7 @@ private fun CoverRuleDrawerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                color = ngDrawerContentCardColor(),
+                color = ngContentCardColor(),
                 contentColor = colorResource(R.color.ng_on_surface),
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(0.8.dp, colorResource(R.color.ng_card_stroke)),
@@ -312,14 +311,9 @@ private fun CoverRuleEnabledRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(
+        NgCheckbox(
             checked = enabled,
             onCheckedChange = null,
-            colors = CheckboxDefaults.colors(
-                checkedColor = Color(NgTheme.colors.primary),
-                checkmarkColor = Color.White,
-                uncheckedColor = Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.68f),
-            ),
         )
         Text(
             text = stringResource(R.string.enable),

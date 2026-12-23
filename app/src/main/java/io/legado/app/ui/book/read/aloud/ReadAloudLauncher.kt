@@ -6,10 +6,9 @@ import android.app.Activity
 import io.legado.app.constant.AppLog
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
-import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.publishOnlineChapters
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isLocalModified
-import io.legado.app.help.tts.TtsEngineStore
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
 import io.legado.app.model.SourceCallBack
@@ -126,10 +125,10 @@ object ReadAloudLauncher {
             ReadBook.book === expectedBook && ReadBook.durChapterIndex == expectedChapterIndex
 
         if (!isCurrent()) return@withContext false
-        val hasEnabledEngine = withContext(IO) { TtsEngineStore.hasEnabledEngine() }
+        val issue = withContext(IO) { ReadAloud.prepareReadAloudClass() }
         if (!isCurrent()) return@withContext false
-        if (!hasEnabledEngine) {
-            context.toastOnUi("未启用朗读引擎")
+        if (issue != null) {
+            context.toastOnUi(issue)
             return@withContext false
         }
 
@@ -144,7 +143,6 @@ object ReadAloudLauncher {
             return@withContext false
         }
 
-        withContext(IO) { ReadAloud.refreshReadAloudClass() }
         if (!isCurrent() || ReadBook.curTextChapter !== chapter || !chapter.isCompleted ||
             chapter.chapter.bookUrl != expectedBook.bookUrl || chapter.chapter.index != expectedChapterIndex
         ) return@withContext false
@@ -229,15 +227,9 @@ object ReadAloudLauncher {
             val oldBook = book.copy()
             WebBook.getChapterListAwait(source, book, true)
                 .onSuccess { cList ->
-                    if (oldBook.bookUrl == book.bookUrl) {
-                        appDb.bookDao.update(book)
-                    } else {
-                        appDb.bookDao.replace(oldBook, book)
-                        BookHelp.updateCacheFolder(oldBook, book)
+                    if (!publishOnlineChapters(oldBook, book, cList)) {
+                        ReadBook.onChapterListUpdated(book)
                     }
-                    appDb.bookChapterDao.delByBook(oldBook.bookUrl)
-                    appDb.bookChapterDao.insert(*cList.toTypedArray())
-                    ReadBook.onChapterListUpdated(book)
                     return true
                 }.onFailure {
                     currentCoroutineContext().ensureActive()

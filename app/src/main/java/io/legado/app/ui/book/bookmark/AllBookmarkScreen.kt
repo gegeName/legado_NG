@@ -60,9 +60,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.data.entities.Bookmark
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
+import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVariant
 import io.legado.app.ui.design.components.compose.NgFloatingSearchToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarActionButton
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
@@ -173,7 +175,7 @@ fun AllBookmarkScreen(
                 .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
             role = NgMaterialRole.CONTENT,
             cornerRadius = NgTheme.shapes.mediumDp.dp,
-            style = NgGlassDefaults.neutralStyle(),
+            style = NgGlassDefaults.listPanelStyle(),
         ) {
             if (timelineItems.isEmpty()) {
                 AllBookmarkEmptyState(
@@ -245,23 +247,23 @@ private fun AllBookmarkFloatingToolbar(
             NgExpandableActionMenuItem(
                 itemId = BOOKMARK_EXPAND_ALL,
                 titleRes = R.string.all_bookmark_expand_all,
-                iconRes = R.drawable.ic_expand_more,
+                iconRes = R.drawable.ic_menu_tabler_chevrons_down,
             ),
             NgExpandableActionMenuItem(
                 itemId = BOOKMARK_COLLAPSE_ALL,
                 titleRes = R.string.all_bookmark_collapse_all,
-                iconRes = R.drawable.ic_expand_less,
+                iconRes = R.drawable.ic_menu_tabler_chevrons_up,
             ),
             NgExpandableActionMenuItem(
                 itemId = BOOKMARK_EXPORT_JSON,
                 titleRes = R.string.export,
-                iconRes = R.drawable.ic_export,
+                iconRes = R.drawable.ic_menu_tabler_file_export,
                 dividerBefore = true,
             ),
             NgExpandableActionMenuItem(
                 itemId = BOOKMARK_EXPORT_MARKDOWN,
                 titleRes = R.string.export_md,
-                iconRes = R.drawable.ic_export,
+                iconRes = R.drawable.ic_menu_tabler_markdown,
             ),
         )
     }
@@ -325,6 +327,7 @@ private fun AllBookmarkFloatingToolbar(
                 variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
                 menuContainerColor = colorResource(R.color.ng_surface_card),
                 properties = PopupProperties(focusable = true, clippingEnabled = false),
+                widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
                 onItemClick = { item ->
                     menuState.close()
                     when (item.itemId) {
@@ -365,6 +368,7 @@ private fun BookmarkBookHeader(item: BookmarkTimelineItem.Header, onToggle: () -
         Text(
             text = bookmarkGroupTitle(
                 bookName = item.book.bookName,
+                nameWeight = NgContentTypography.nameWeight,
                 bookAuthor = item.book.bookAuthor,
                 primary = primary,
                 secondary = secondary,
@@ -400,11 +404,12 @@ private fun BookmarkBookHeader(item: BookmarkTimelineItem.Header, onToggle: () -
 
 private fun bookmarkGroupTitle(
     bookName: String,
+    nameWeight: FontWeight,
     bookAuthor: String,
     primary: Color,
     secondary: Color,
 ): AnnotatedString = buildAnnotatedString {
-    pushStyle(SpanStyle(color = primary, fontWeight = FontWeight.Bold))
+    pushStyle(SpanStyle(color = primary, fontWeight = nameWeight))
     append(bookName)
     pop()
     if (bookAuthor.isNotBlank()) {
@@ -453,7 +458,7 @@ private fun BookmarkTimelineCard(
                     },
                 ),
             shape = cardShape,
-            color = colorResource(R.color.ng_surface_card),
+            color = colorResource(R.color.ng_content_card_surface),
             contentColor = contentColor,
             shadowElevation = 0.dp,
         ) {
@@ -470,7 +475,7 @@ private fun BookmarkTimelineCard(
                     color = contentColor,
                     fontSize = 16.sp,
                     lineHeight = 21.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = NgContentTypography.nameWeight,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -521,7 +526,7 @@ private fun BookmarkTimelineRail(
     modifier: Modifier = Modifier,
 ) {
     val accent = Color(NgTheme.colors.primary)
-    val nodeSurface = colorResource(R.color.ng_surface_card)
+    val nodeSurface = colorResource(R.color.ng_content_card_surface)
     Canvas(modifier = modifier) {
         val x = size.width / 2f
         val nodeY = 22.dp.toPx().coerceAtMost(size.height / 2f)

@@ -104,6 +104,7 @@ import io.legado.app.help.config.ListeningMotionEffect
 import io.legado.app.help.config.ListeningMotionSettings
 import io.legado.app.help.config.ReadAloudPlayerDisplaySettings
 import io.legado.app.ui.book.listen.ListeningCoverArtwork
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDefaultBookCover
 import io.legado.app.ui.design.theme.NgTheme
 import kotlin.math.PI
@@ -140,7 +141,7 @@ internal data class ReadAloudPlayerUiState(
     val isPreparing: Boolean = false,
     val timerLabel: String = "定时",
     val speedLabel: String = "1.0x",
-    val engineLabel: String = "选择朗读音色",
+    val engineLabel: String = "选择发音人",
     val motionSettings: ListeningMotionSettings = ListeningMotionSettings(),
     val displaySettings: ReadAloudPlayerDisplaySettings = ReadAloudPlayerDisplaySettings(),
 )
@@ -635,7 +636,7 @@ private fun PlayerConstrainedCoverPage(
                         color = Color(NgTheme.colors.onSurface),
                         fontSize = 20.sp,
                         lineHeight = 25.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -692,7 +693,7 @@ private fun PlayerCoverPage(
                 color = Color(NgTheme.colors.onSurface),
                 fontSize = 20.sp,
                 lineHeight = 25.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -772,7 +773,7 @@ private fun PlayerCoverInfoCard(
                 color = Color(NgTheme.colors.onSurface),
                 fontSize = 18.sp,
                 lineHeight = 23.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -913,7 +914,7 @@ private fun PlayerTextScene(
                         color = Color(NgTheme.colors.onSurface),
                         fontSize = 16.sp,
                         lineHeight = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = NgContentTypography.nameWeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1100,7 +1101,7 @@ private fun PlayerQuickActions(
                             painter = painterResource(item.iconRes),
                             contentDescription = item.label,
                             tint = Color(NgTheme.colors.onSurface).copy(alpha = 0.78f),
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(if (item.iconRes == R.drawable.ic_more_horiz) 20.dp else 22.dp),
                         )
                     }
                 }
@@ -1316,8 +1317,7 @@ private fun PlayerDockSideAction(
             Text(
                 text = label,
                 color = Color(NgTheme.colors.onSurface).copy(alpha = 0.74f),
-                fontSize = 10.sp,
-                lineHeight = 11.sp,
+                style = NgContentTypography.smallSummary,
                 maxLines = 1,
             )
         }

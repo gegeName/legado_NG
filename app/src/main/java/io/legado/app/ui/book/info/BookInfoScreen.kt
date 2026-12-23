@@ -50,12 +50,10 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -95,8 +93,6 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -113,14 +109,17 @@ import io.legado.app.ui.book.character.BookCharacterPortraitImage
 import io.legado.app.ui.book.character.BookCharacterPortraits
 import io.legado.app.ui.book.character.BookCharacterSilhouetteStyle
 import io.legado.app.ui.book.character.forRole
+import io.legado.app.ui.book.manage.BookRemovalConfirmation
 import io.legado.app.ui.book.search.SearchResultCard
 import io.legado.app.ui.design.components.NgButtonVariant
-import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.compose.NgActionBarButton
 import io.legado.app.ui.design.components.compose.NgActionBarButtonSurfaceVariant
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgActionListDialog
+import io.legado.app.ui.design.components.compose.NgActionListRow
 import io.legado.app.ui.design.components.compose.NgBookCover
-import io.legado.app.ui.design.components.compose.NgButton
-import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgConfirmationDialog
+import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
@@ -128,6 +127,7 @@ import io.legado.app.ui.design.components.compose.NgExpandableActionMenuWidthVar
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgMaterialRole
+import io.legado.app.ui.design.components.compose.NgMessageContent
 import io.legado.app.ui.design.components.compose.NgPullRefreshBox
 import io.legado.app.ui.design.components.compose.NgVisualIconButton
 import io.legado.app.ui.design.components.compose.NgWindowLiquidGlassBackdropHost
@@ -560,7 +560,8 @@ private fun BookInfoMoreMenu(
                 metadataVisible = BookInfoSection.METADATA !in layout.hidden,
             ),
             variant = NgExpandableActionMenuVariant.DROPDOWN,
-            widthVariant = NgExpandableActionMenuWidthVariant.GROUPED_LABELS,
+            minContentWidth = 160.dp,
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
             rowMinHeight = 44.dp,
             offset = DpOffset(0.dp, 4.dp),
             menuContainerColor = colorResource(R.color.ng_surface_card),
@@ -582,16 +583,16 @@ internal fun bookInfoMenuItems(
     val book = state.book
     return buildList {
         if (state.inBookshelf) {
-            add(BookInfoMenuAction.Edit.item(R.string.edit, R.drawable.ic_bgm_menu_edit))
+            add(BookInfoMenuAction.Edit.item(R.string.edit, R.drawable.ic_menu_tabler_edit))
         }
-        add(BookInfoMenuAction.Refresh.item(R.string.refresh, R.drawable.ic_bgm_menu_refresh))
-        add(BookInfoMenuAction.Share.item(R.string.share, R.drawable.ic_book_info_menu_share))
-        add(BookInfoMenuAction.Top.item(R.string.to_top, R.drawable.ic_book_info_menu_top))
+        add(BookInfoMenuAction.Refresh.item(R.string.refresh, R.drawable.ic_menu_tabler_refresh))
+        add(BookInfoMenuAction.Share.item(R.string.share, R.drawable.ic_menu_tabler_share))
+        add(BookInfoMenuAction.Top.item(R.string.to_top, R.drawable.ic_menu_tabler_arrow_bar_to_up))
         add(
             NgExpandableActionMenuItem(
                 itemId = BookInfoMenuAction.Settings.itemId,
                 titleRes = R.string.book_info_settings,
-                iconRes = R.drawable.ic_book_info_menu_settings,
+                iconRes = R.drawable.ic_menu_tabler_settings,
                 dividerBefore = true,
             ),
         )
@@ -602,21 +603,21 @@ internal fun bookInfoMenuItems(
             NgExpandableActionMenuItem(
                 itemId = MENU_SOURCE_AND_LINKS,
                 titleRes = R.string.book_info_menu_source_and_links,
-                iconRes = R.drawable.ic_web_outline,
+                iconRes = R.drawable.ic_menu_tabler_world,
                 children = buildList {
                     if (state.loginAvailable) {
-                        add(BookInfoMenuAction.Login.item(R.string.login, R.drawable.ic_book_info_menu_login))
+                        add(BookInfoMenuAction.Login.item(R.string.login, R.drawable.ic_menu_tabler_login_2))
                     }
                     add(
                         BookInfoMenuAction.CopyBookUrl.item(
                             R.string.copy_book_url,
-                            R.drawable.ic_book_info_menu_copy,
+                            R.drawable.ic_menu_tabler_copy,
                         ),
                     )
                     add(
                         BookInfoMenuAction.CopyTocUrl.item(
                             R.string.copy_toc_url,
-                            R.drawable.ic_book_info_menu_copy,
+                            R.drawable.ic_menu_tabler_copy,
                         ),
                     )
                 },
@@ -626,28 +627,28 @@ internal fun bookInfoMenuItems(
             NgExpandableActionMenuItem(
                 itemId = MENU_DATA_AND_DIAGNOSTICS,
                 titleRes = R.string.book_info_menu_data_and_diagnostics,
-                iconRes = R.drawable.ic_cfg_about,
+                iconRes = R.drawable.ic_menu_tabler_stethoscope,
                 children = buildList {
                     if (book?.isLocal == true) {
                         add(
                             BookInfoMenuAction.Upload.item(
                                 R.string.upload_to_remote,
-                                R.drawable.ic_book_info_menu_upload,
+                                R.drawable.ic_menu_tabler_cloud_upload,
                             ),
                         )
                     }
                     add(
                         BookInfoMenuAction.ClearCache.item(
                             R.string.clear_cache,
-                            R.drawable.ic_book_info_menu_clear_cache,
+                            R.drawable.ic_menu_tabler_eraser,
                             enabled = state.hasClearableCache,
                         ),
                     )
-                    add(BookInfoMenuAction.Log.item(R.string.log, R.drawable.ic_cfg_about))
+                    add(BookInfoMenuAction.Log.item(R.string.log, R.drawable.ic_menu_tabler_file_text))
                     add(
                         BookInfoMenuAction.NetworkLog.item(
                             R.string.network_request_log,
-                            R.drawable.ic_book_info_menu_network,
+                            R.drawable.ic_menu_tabler_activity,
                         ),
                     )
                 },
@@ -660,22 +661,22 @@ private fun bookInfoMetadataMenu(state: BookInfoUiState, book: Book) =
     NgExpandableActionMenuItem(
         itemId = MENU_BOOK_METADATA,
         titleRes = R.string.book_info,
-        iconRes = R.drawable.ic_book_info_read,
+        iconRes = R.drawable.ic_menu_tabler_book_2,
         children = buildList {
             if (state.sourceAvailable) {
-                add(BookInfoMenuAction.EditSource.item(R.string.edit_book_source, R.drawable.ic_web_outline))
+                add(BookInfoMenuAction.EditSource.item(R.string.edit_book_source, R.drawable.ic_menu_tabler_edit))
             }
             if (book.menuCapabilities.changeSource) {
-                add(BookInfoMenuAction.ChangeSource.item(R.string.change_origin, R.drawable.ic_exchange))
+                add(BookInfoMenuAction.ChangeSource.item(R.string.change_origin, R.drawable.ic_menu_tabler_arrows_exchange))
             }
-            add(BookInfoMenuAction.ChangeGroup.item(R.string.bookshelf_move_to_group, R.drawable.ic_groups))
+            add(BookInfoMenuAction.ChangeGroup.item(R.string.bookshelf_move_to_group, R.drawable.ic_menu_tabler_folder))
             if (state.showToc) {
-                add(BookInfoMenuAction.ViewToc.item(R.string.view_toc, R.drawable.ic_cfg_file_manage))
+                add(BookInfoMenuAction.ViewToc.item(R.string.view_toc, R.drawable.ic_menu_tabler_list_details))
             }
             if (state.showCache) {
                 add(
                     BookInfoMenuAction.CacheBook.item(
-                        R.string.book_cache, R.drawable.ic_download_line, enabled = state.cache.enabled,
+                        R.string.book_cache, R.drawable.ic_menu_tabler_download, enabled = state.cache.enabled,
                     ),
                 )
             }
@@ -707,7 +708,7 @@ private fun BookInfoToolbarIcon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(if (iconRes == R.drawable.ic_more_vert) 20.dp else 24.dp),
         )
     }
 }
@@ -757,7 +758,7 @@ private fun BookInfoHeroCard(
                         color = colorResource(R.color.primaryText),
                         fontSize = if (landscape) 18.sp else 17.sp,
                         lineHeight = if (landscape) 24.sp else 22.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = if (landscape) 2 else 1,
                         overflow = if (landscape) TextOverflow.Ellipsis else TextOverflow.Clip,
                     )
@@ -1031,7 +1032,7 @@ internal fun BookInfoIntro(
                     color = colorResource(R.color.primaryText),
                     fontSize = 15.sp,
                     lineHeight = 20.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             state.introRevision
@@ -1148,7 +1149,7 @@ private fun BookInfoCharacterHeader(
                 color = titleColor,
                 fontSize = if (overArtwork) 10.sp else 15.sp,
                 lineHeight = if (overArtwork) 12.sp else 18.sp,
-                fontWeight = if (overArtwork) FontWeight.Medium else FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1168,7 +1169,7 @@ private fun BookInfoCharacterHeader(
                     color = linkColor,
                     fontSize = if (overArtwork) 10.sp else 13.sp,
                     lineHeight = if (overArtwork) 12.sp else 16.sp,
-                    fontWeight = if (overArtwork) FontWeight.Medium else FontWeight.SemiBold,
+                    fontWeight = if (overArtwork) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                 )
                 Icon(
@@ -1341,7 +1342,7 @@ private fun BookInfoCharacterCard(
                         color = Color.White,
                         fontSize = 18.sp,
                         lineHeight = 20.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = NgContentTypography.nameWeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1351,8 +1352,7 @@ private fun BookInfoCharacterCard(
                             modifier = Modifier.background(Color(0xA33E567C), CircleShape)
                                 .padding(horizontal = 5.dp, vertical = 2.dp),
                             color = Color.White,
-                            fontSize = 10.sp,
-                            lineHeight = 11.sp,
+                            style = NgContentTypography.compactLabel,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1417,7 +1417,7 @@ private fun BookInfoOtherWorks(
                 modifier = Modifier.weight(1f),
                 color = colorResource(R.color.primaryText),
                 fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
             )
             IconButton(
                 onClick = { onEvent(BookInfoUiEvent.RefreshOtherWorks) },
@@ -1600,61 +1600,32 @@ private fun BookInfoDeleteDialog(
     state: BookInfoUiState,
     onEvent: (BookInfoUiEvent) -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = { onEvent(BookInfoUiEvent.DeleteDialogDismiss) },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        NgDialog(
-            title = stringResource(R.string.draw),
-            modifier = Modifier.padding(horizontal = 24.dp),
-            variant = NgDialogVariant.COMPACT_CONFIRMATION,
-            actions = {
-                NgButton(
-                    onClick = { onEvent(BookInfoUiEvent.DeleteDialogDismiss) },
-                    modifier = Modifier.width(92.dp).height(42.dp),
-                    variant = NgButtonVariant.OUTLINE,
-                ) {
-                    Text(stringResource(R.string.cancel), fontSize = 14.sp)
-                }
-                NgButton(
-                    onClick = { onEvent(BookInfoUiEvent.DeleteConfirm) },
-                    modifier = Modifier.width(92.dp).height(42.dp),
-                    variant = NgButtonVariant.DANGER,
-                ) {
-                    Text(stringResource(R.string.delete), color = Color.White, fontSize = 14.sp)
-                }
-            },
-        ) {
-            Text(
-                text = stringResource(R.string.sure_del),
-                color = colorResource(R.color.primaryText),
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
+    val book = state.book
+    val dismiss = { onEvent(BookInfoUiEvent.DeleteDialogDismiss) }
+    val confirm = { onEvent(BookInfoUiEvent.DeleteConfirm) }
+    val message = if (book == null) {
+        stringResource(R.string.sure_del)
+    } else {
+        stringResource(R.string.ng_remove_book, book.name)
+    }
+    if (book?.isLocal == true) {
+        NgActionDialogWindow(onDismiss = dismiss) {
+            BookRemovalConfirmation(
+                message = message,
+                deleteOriginal = state.deleteOriginal,
+                onDeleteOriginalChange = { onEvent(BookInfoUiEvent.DeleteOriginalChange(it)) },
+                onDismiss = dismiss,
+                onConfirm = confirm,
             )
-            if (state.book?.isLocal == true) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onEvent(BookInfoUiEvent.DeleteOriginalChange(!state.deleteOriginal))
-                        }
-                        .padding(top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = state.deleteOriginal,
-                        onCheckedChange = {
-                            onEvent(BookInfoUiEvent.DeleteOriginalChange(it))
-                        },
-                    )
-                    Text(
-                        text = stringResource(R.string.delete_book_file),
-                        color = colorResource(R.color.primaryText),
-                        fontSize = 14.sp,
-                    )
-                }
-            }
         }
+    } else {
+        NgConfirmationDialog(
+            title = stringResource(if (book == null) R.string.draw else R.string.ng_remove_from_shelf),
+            message = message,
+            confirmText = stringResource(if (book == null) R.string.delete else R.string.ng_remove),
+            onDismiss = dismiss,
+            onConfirm = confirm,
+        )
     }
 }
 
@@ -1672,56 +1643,13 @@ private fun BookInfoFileDialog(
         is BookInfoFileDialogState.ArchiveFiles -> R.string.import_select_book
         is BookInfoFileDialogState.UnsupportedFile -> return
     }
-    Dialog(
-        onDismissRequest = { onEvent(BookInfoUiEvent.FileDialogDismiss) },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    NgActionListDialog(
+        title = stringResource(titleRes),
+        onDismiss = { onEvent(BookInfoUiEvent.FileDialogDismiss) },
+        showCancel = true,
     ) {
-        NgDialog(
-            title = stringResource(titleRes),
-            modifier = Modifier
-                .padding(horizontal = 24.dp)
-                .heightIn(max = 620.dp),
-            variant = NgDialogVariant.LONG_CONTENT,
-            actions = {
-                NgButton(
-                    onClick = { onEvent(BookInfoUiEvent.FileDialogDismiss) },
-                    modifier = Modifier.width(92.dp).height(42.dp),
-                    variant = NgButtonVariant.OUTLINE,
-                ) {
-                    Text(stringResource(R.string.cancel), fontSize = 14.sp)
-                }
-            },
-        ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
-            ) {
-                itemsIndexed(state.items) { index, label ->
-                    Text(
-                        text = label,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onEvent(BookInfoUiEvent.FileDialogItemClick(index))
-                            }
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                        color = Color(NgTheme.colors.onSurface),
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (index != state.items.lastIndex) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.6.dp)
-                                .background(
-                                    Color(NgTheme.colors.outlineVariant).copy(alpha = 0.22f),
-                                ),
-                        )
-                    }
-                }
-            }
+        itemsIndexed(state.items, key = { index, label -> "$index:$label" }) { index, label ->
+            NgActionListRow(label) { onEvent(BookInfoUiEvent.FileDialogItemClick(index)) }
         }
     }
 }
@@ -1731,44 +1659,15 @@ private fun BookInfoUnsupportedFileDialog(
     state: BookInfoFileDialogState.UnsupportedFile,
     onEvent: (BookInfoUiEvent) -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = { onEvent(BookInfoUiEvent.FileDialogDismiss) },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        NgDialog(
+    NgActionDialogWindow(onDismiss = { onEvent(BookInfoUiEvent.FileDialogDismiss) }) {
+        NgMessageContent(
             title = stringResource(R.string.draw),
-            modifier = Modifier.padding(horizontal = 24.dp),
-            variant = NgDialogVariant.CONFIRMATION,
-            actions = {
-                NgButton(
-                    onClick = { onEvent(BookInfoUiEvent.FileDialogDismiss) },
-                    modifier = Modifier.width(92.dp).height(42.dp),
-                    variant = NgButtonVariant.OUTLINE,
-                ) {
-                    Text(stringResource(R.string.cancel), fontSize = 14.sp)
-                }
-                NgButton(
-                    onClick = { onEvent(BookInfoUiEvent.UnsupportedFileOpen) },
-                    modifier = Modifier.width(92.dp).height(42.dp),
-                    variant = NgButtonVariant.PRIMARY_LIGHT_CONTENT,
-                ) {
-                    Text(
-                        stringResource(R.string.open_fun),
-                        color = if (NgTheme.snapshot.isDark && !NgTheme.snapshot.isEInk) {
-                            LocalContentColor.current
-                        } else Color.White,
-                        fontSize = 14.sp,
-                    )
-                }
-            },
-        ) {
-            Text(
-                text = stringResource(R.string.file_not_supported, state.fileName),
-                color = Color(NgTheme.colors.onSurfaceVariant),
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
-            )
-        }
+            message = stringResource(R.string.file_not_supported, state.fileName),
+            confirmText = stringResource(R.string.open_fun),
+            onConfirm = { onEvent(BookInfoUiEvent.UnsupportedFileOpen) },
+            cancelText = stringResource(R.string.cancel),
+            onCancel = { onEvent(BookInfoUiEvent.FileDialogDismiss) },
+        )
     }
 }
 

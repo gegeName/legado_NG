@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MusicNote
@@ -17,27 +16,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.help.bgm.*
 import io.legado.app.ui.book.import.ImportBrowserPathRow
 import io.legado.app.ui.book.import.ImportSelectionDock
-import io.legado.app.ui.design.components.NgDialogVariant
+import io.legado.app.ui.design.components.NgButtonVariant
 import io.legado.app.ui.design.components.compose.*
+import io.legado.app.ui.design.components.compose.NgActionDialogWindow
+import io.legado.app.ui.design.components.compose.NgContentTypography
+import io.legado.app.ui.design.components.compose.NgDialogBody
+import io.legado.app.ui.design.components.compose.NgDialogPanel
+import io.legado.app.ui.design.components.compose.NgPanelAction
+import io.legado.app.ui.design.components.compose.rememberNgMenuOpened
 import io.legado.app.ui.design.theme.NgTheme
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.UUID
 
 internal data class BgmLocalAction(val title: String, val icon: Int, val action: () -> Unit,
-    val danger: Boolean = false, val checked: Boolean = false, val divider: Boolean = false)
+    val danger: Boolean = false, val checked: Boolean? = null, val divider: Boolean = false)
 
 @Composable
 internal fun BgmLocalActions(actions: List<BgmLocalAction>, enabled: Boolean = true,
@@ -47,9 +50,12 @@ internal fun BgmLocalActions(actions: List<BgmLocalAction>, enabled: Boolean = t
     Box {
         if (toolbar) NgFloatingToolbarActionButton(anchorIcon, anchorDescription, menu::onAnchorClick, enabled = enabled)
         else BgmTrackActionButton(anchorIcon, anchorDescription, menu::onAnchorClick, enabled)
+        if (!toolbar && !rememberNgMenuOpened(menu.expanded)) return@Box
         NgExpandableActionMenu(menu.expanded, menu::onDismissRequest,
             actions.mapIndexed { index, item -> NgExpandableActionMenuItem(index + 1, 0, item.icon,
-                title = item.title, danger = item.danger, checked = item.checked, dividerBefore = item.divider) },
+                title = item.title, danger = item.danger, checked = item.checked == true,
+                reserveIndicatorSpace = item.checked != null, dividerBefore = item.divider) },
+            widthVariant = NgExpandableActionMenuWidthVariant.VISIBLE_CONTENT,
             onItemClick = { item -> menu.close(); actions.getOrNull(item.itemId - 1)?.action?.invoke() },
             variant = if (toolbar) NgExpandableActionMenuVariant.SIDE_SLIDE else NgExpandableActionMenuVariant.DROPDOWN,
             properties = if (toolbar) PopupProperties(focusable = true, clippingEnabled = false) else PopupProperties())
@@ -71,7 +77,6 @@ internal fun BgmLocalImportScreen(
     val secondary = Color(NgTheme.colors.onSurfaceVariant)
     val primary = Color(NgTheme.colors.primary)
     val listState = rememberLazyListState()
-    val previewActive = preview.status in listOf(BgmPlaybackStatus.LOADING, BgmPlaybackStatus.PLAYING, BgmPlaybackStatus.PAUSED)
     LaunchedEffect(listState, state.root, state.path, state.recursive) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }
             .distinctUntilChanged().collect(model::visible)
@@ -87,8 +92,8 @@ internal fun BgmLocalImportScreen(
                 NgFloatingToolbarActionButton(R.drawable.ic_search, "搜索", { model.search(true) }, enabled = !state.adding)
                 NgFloatingToolbarActionButton(R.drawable.ic_folder_open, "选择目录", onChooseDirectory, enabled = !state.adding)
             })
-        Surface(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
-            shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp), color = colorResource(R.color.ng_surface_card)) {
+        NgListPanel(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
+            shadowElevation = 0.dp) {
             Column {
                 ImportBrowserPathRow(state.path.joinToString("  ›  ") { it.name }.ifBlank { "选择音乐目录" },
                     !state.adding && (state.path.size > 1 || state.recursive), { model.goUp() })
@@ -157,20 +162,22 @@ internal fun BgmLocalImportScreen(
                     selectedCountText = "已选 ${state.selectedKeys.size} 首", enabled = !state.adding)
             }
         }
-        if (previewActive) Spacer(Modifier.height(BgmPreviewBottomSpace))
     }
     state.result?.let { report ->
-        Dialog(onDismissRequest = model::dismissResult) {
-            NgDialog(if (state.relocating) "定位结果" else "添加结果", variant = NgDialogVariant.COMPACT_CONFIRMATION,
-                actions = {
-                    if (report.failed > 0) NgDialogTextActionButton("重试失败", model::retry)
-                    NgDialogTextActionButton("继续选择", model::dismissResult)
-                    NgDialogTextActionButton("返回曲库", onExit)
-                }) {
-                Text(buildString {
+        NgActionDialogWindow(onDismiss = model::dismissResult) {
+            NgDialogPanel(
+                title = if (state.relocating) "定位结果" else "添加结果",
+                actions = buildList {
+                    if (report.failed > 0) add(NgPanelAction("重试失败", model::retry))
+                    add(NgPanelAction("继续选择", model::dismissResult))
+                    add(NgPanelAction("返回曲库", onExit, variant = NgButtonVariant.PRIMARY))
+                },
+                scrollBody = false,
+            ) {
+                NgDialogBody(buildString {
                     append(if (state.relocating) "已定位 ${report.imported} 首" else "新增 ${report.imported} 首 · 重复 ${report.duplicates} 首")
                     if (report.stopped) append("\n已停止，未处理 ${report.skipped} 首")
-                }, color = Color(NgTheme.colors.onSurface), fontSize = 14.sp)
+                })
                 if (report.failures.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp).padding(top = 10.dp)) {
                     items(report.failures) { failure ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
@@ -202,8 +209,8 @@ private fun LocalAudioRow(entry: LocalAudioEntry, checked: Boolean, added: Boole
                 Spacer(Modifier.width(6.dp))
                 NgFileEntryIcon(NgFileEntryIconKind.DIRECTORY)
             } else {
-                NgFileSelectionCheckbox(checked || added, { onClick() }, enabled = selectable && !busy,
-                    variant = NgFileSelectionCheckboxVariant.COMPACT)
+                NgCheckbox(checked || added, { onClick() }, enabled = selectable && !busy,
+                    variant = NgCheckboxVariant.COMPACT)
                 BgmCover(entry.metadata?.coverUrl.orEmpty(), Modifier.size(36.dp), cornerRadius = 7.dp)
             }
             Spacer(Modifier.width(10.dp))
@@ -222,7 +229,9 @@ private fun LocalAudioRow(entry: LocalAudioEntry, checked: Boolean, added: Boole
                     Text(info, color = if (entry.error.isBlank()) secondary else Color(NgTheme.colors.error),
                         fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (recursive && entry.relativePath.contains('/')) Text(entry.relativePath.substringBeforeLast('/'),
-                        color = secondary, fontSize = 10.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = secondary,
+                        style = NgContentTypography.smallSummary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
