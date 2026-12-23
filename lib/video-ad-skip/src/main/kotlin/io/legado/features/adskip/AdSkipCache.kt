@@ -1,7 +1,7 @@
 package io.legado.features.adskip
 
 /**
- * Persistent, per-video cache of ad intervals the user has confirmed by skipping.
+ * Persistent, per-video cache of ad intervals the user has confirmed by skipping or manual marking.
  *
  * Unlike [ContentAdDetector] audio templates (keyed by a source hash without query so a
  * signature is reused across episodes), an ad interval is episode-specific: the end second
@@ -10,8 +10,8 @@ package io.legado.features.adskip
  *
  * On the next playback of the same video the cached intervals are injected into the skip
  * timeline directly, so no OCR / audio / forward scan is needed — the skip happens as soon
- * as playback reaches the interval. Only intervals the user actually skipped are remembered,
- * and an undone skip removes its interval. Entries are validated against the current video
+ * as playback reaches the interval. Only intervals the user actually skipped or manually
+ * marked are remembered, and an undone skip removes its interval. Entries are validated against the current video
  * duration and expire after [DEFAULT_TTL_MS] so changed content cannot inherit a stale end.
  */
 class AdSkipCache(

@@ -1074,7 +1074,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
 
     private fun learnAdAudio(segment: AdSegment, keys: Set<String>, markedAt: Long): String {
-        val marked = "已标记广告位置，本次播放将跳过"
+        val marked = "已标记广告位置，之后播放将跳过"
         if (!state.value.detectAds || !state.value.previewAds) {
             return "$marked。开启预扫内嵌广告后可学习声音"
         }
@@ -1443,6 +1443,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 persistSkipCache()
             }
         }
+        // 手动标记本身就是用户确认过的完整广告区间，结束标记后立即保存。
+        // 之前这里只保存了声音/文案特征，重开同一视频时只能等实时检测到广告后段，
+        // 所以“已标记广告”的跳过入口会出现得太晚。
+        currentSkipCacheKey?.let { key ->
+            if (adSkipCache.remember(key, segment, now)) persistSkipCache()
+        }
         manualAds = segments
         rebuildAdTimeline()
         mutableState.update { it.copy(adMarkStart = null, manualAdCount = segments.size) }
@@ -1576,7 +1582,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         adPreferences.edit().putString(SKIP_CACHE_PREF_KEY, adSkipCache.serialize()).apply()
     }
 
-    /** 当前片源就绪后，从缓存读出区间注入时间线，实现零检测直接跳过。 */
+    /** 当前片源就绪后，从缓存读出区间注入时间线，实现零检测直接跳过。
+     * 手动标记的区间也在结束标记时写入这里，因此重开同一视频无需等待广告检测。
+     */
     private fun loadCachedAdSegments() {
         if (sharedAdCache.discardShiftedOpenings(adSkipCache, System.currentTimeMillis())) {
             adPreferences.edit().putString(SKIP_CACHE_PREF_KEY, adSkipCache.serialize())
