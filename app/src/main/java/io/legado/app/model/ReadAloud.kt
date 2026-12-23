@@ -72,7 +72,7 @@ object ReadAloud {
     /** 引擎更新、切换角色引擎与换声共用此入口，编辑其他作品不打断当前播放。 */
     internal fun voiceSettingsChanged(key: String? = null, engineId: String? = null) {
         val old = prepared ?: return
-        if (key != null && key.isNotEmpty() && key != old.key) return
+        if (!key.isNullOrEmpty() && key != old.key) return
         if (!BaseReadAloudService.isRun || ReadBook.book?.voiceWorkKey != old.key) return
         if (engineId != null && old.voice.engine?.id != engineId &&
             (!old.multi || !ReadAloudVoices.usesEngine(old.key, engineId))
