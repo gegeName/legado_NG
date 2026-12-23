@@ -47,6 +47,7 @@ import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.theme.NgTheme
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class VideoPresentation { WINDOW, IMMERSIVE, FULLSCREEN }
 
@@ -450,12 +451,12 @@ private fun VideoGestureLayer(state: VideoPlaybackState, mode: VideoPresentation
     }.pointerInput(mode, locked, enabled, canSwitchEpisode) {
         if (locked || !enabled) return@pointerInput
         var startX = 0f; var dx = 0f; var dy = 0f; var position = 0L; var axis = 0
-        var volume = 0; var brightness = .5f
+        var volume = 0f; var brightness = .5f
         val activity = context as? Activity
         val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         detectDragGestures(onDragStart = {
             startX = it.x; dx = 0f; dy = 0f; axis = 0; position = current.position
-            volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.coerceAtLeast(1)
             brightness = activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0 } ?: .5f
         }, onDrag = { change, amount ->
             change.consume(); dx += amount.x; dy += amount.y
@@ -464,9 +465,10 @@ private fun VideoGestureLayer(state: VideoPlaybackState, mode: VideoPresentation
             else if (mode == VideoPresentation.IMMERSIVE && canSwitchEpisode && startX in size.width * .2f..size.width * .8f) {
                 onHint(if (dy < 0) "下一集" else "上一集")
             } else if (startX > size.width / 2) {
-                val target = (volume - dy / size.height * maxVolume).toInt().coerceIn(0, maxVolume)
+                val level = (volume - dy / size.height).coerceIn(0f, 1f)
+                val target = (level * maxVolume).roundToInt().coerceIn(0, maxVolume)
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                onHint("音量 ${(target * 100 / maxVolume.coerceAtLeast(1))}%")
+                onHint("音量 ${(level * 100).toInt()}%")
             } else {
                 val target = (brightness - dy / size.height).coerceIn(.01f, 1f)
                 activity?.window?.let { it.attributes = it.attributes.apply { screenBrightness = target } }
