@@ -111,13 +111,24 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val loadingGate = PlaybackLoadingGate()
     init {
         scope.launch {
-            state.map { it.mediaRevision to ((it.preparing || it.buffering) && it.error == null) }
-                .distinctUntilChanged().collectLatest { (_, waiting) ->
+            state.map { (it.preparing || it.buffering) && it.error == null }
+                .distinctUntilChanged().collectLatest { waiting ->
                     loadingGate.reset()
-                    mutableState.update { it.copy(showLoading = loadingGate.update(waiting, SystemClock.elapsedRealtime())) }
-                    if (waiting) {
-                        delay(500)
-                        mutableState.update { it.copy(showLoading = loadingGate.update(true, SystemClock.elapsedRealtime())) }
+                    if (!waiting) {
+                        mutableState.update { it.copy(showLoading = false) }
+                        return@collectLatest
+                    }
+                    mutableState.update { current ->
+                        if (current.showLoading || current.resolvingEpisode) current
+                        else current.copy(showLoading = loadingGate.update(true, SystemClock.elapsedRealtime()))
+                    }
+                    delay(500.milliseconds)
+                    mutableState.update { current ->
+                        if (current.error == null && (current.preparing || current.buffering || current.resolvingEpisode)) {
+                            current.copy(showLoading = true)
+                        } else {
+                            current.copy(showLoading = false)
+                        }
                     }
                 }
         }
@@ -365,18 +376,21 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         hasPlaybackPosition = false
         manager.releaseMediaPlayer()
         mutableState.update { it.copy(preparing = true, resolvingEpisode = false, prepared = false, ended = false, position = seekOnStart,
-            duration = 0, buffering = false, error = null, networkConfirmation = false) }
+            duration = 0, buffering = false, error = null, networkConfirmation = false, showLoading = true) }
     }
 
     fun onEpisodeResolving() {
         interruptBackgroundVideo()
         cancelFramePreview()
-        mutableState.update { it.copy(resolvingEpisode = true) }
+        // 解析阶段需要立即给出反馈，避免短解析在 loading 门控窗口内完全没有提示。
+        mutableState.update { it.copy(resolvingEpisode = true, showLoading = true) }
     }
 
     fun cancelEpisodeResolution() {
         if (!state.value.resolvingEpisode) return
+        // 先取消解析任务，再使 Guarded 会话失效，防止迟到回调再次 setUp/startPlay。
         VideoPlay.stopLoading(byUser = true)
+        NgVideoBridge.invalidate()
         loadError("已停止解析")
     }
 
@@ -387,7 +401,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         ticker?.cancel()
         networkRetry?.cancel()
         dimensionsForEnhancementRestart = null
-        mutableState.update { it.copy(preparing = false, resolvingEpisode = false, error = message) }
+        mutableState.update { it.copy(preparing = false, resolvingEpisode = false, buffering = false,
+            showLoading = false, error = message) }
     }
 
     fun preserveVideoDimensionsForEnhancementRestart() {
@@ -410,9 +425,14 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         this.cache = cache
         this.cachePath = cachePath
         val dimensions = dimensionsForEnhancementRestart.also { dimensionsForEnhancementRestart = null }
-        mutableState.value = VideoPlaybackState(title = title.orEmpty(), speed = selectedSpeed,
-            position = seekOnStart, width = dimensions?.first ?: 0, height = dimensions?.second ?: 0,
-            rotation = dimensions?.third ?: 0, mediaRevision = state.value.mediaRevision + 1, detectAds = detectionEnabled, previewAds = previewEnabled)
+        val previous = state.value
+        val autoPrepare = VideoPlay.autoPlay
+        // 解析完成后立即进入播放器准备阶段，保持同一个 loading，避免 setUp -> startPlayLogic
+        // 之间出现一次假的“加载结束”。
+        val keepLoading = autoPrepare && (previous.showLoading || previous.resolvingEpisode)
+        mutableState.value = VideoPlaybackState(title = title.orEmpty(), preparing = autoPrepare,
+            showLoading = keepLoading, position = seekOnStart, width = dimensions?.first ?: 0, height = dimensions?.second ?: 0,
+            rotation = dimensions?.third ?: 0, mediaRevision = previous.mediaRevision + 1, detectAds = detectionEnabled, previewAds = previewEnabled)
         if (!url.isNullOrBlank() && (url.startsWith('/') || Uri.parse(url).scheme in setOf("file", "content"))) {
             fetchLocalVideoDimensions(url, state.value.mediaRevision)
         }
@@ -490,8 +510,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             }
         }
         onVideoSizeChanged(state.value.rotation)
-        mutableState.update { it.copy(preparing = false, prepared = true, playing = playWhenReady, ended = false,
-            duration = manager.duration.coerceAtLeast(0), error = null) }
+        mutableState.update { it.copy(preparing = false, resolvingEpisode = false, prepared = true, playing = playWhenReady, ended = false,
+            showLoading = false, duration = manager.duration.coerceAtLeast(0), error = null) }
         loadCachedAdSegments()
     }
 
