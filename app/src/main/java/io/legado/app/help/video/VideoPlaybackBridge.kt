@@ -89,7 +89,8 @@ data class VideoPlaybackState(
     val adMarkStart: Long? = null,
 ) {
     val aspect: Float get() = if (width > 0 && height > 0) {
-        if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
+        (if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width)
+            .takeIf { it.isFinite() && it > 0f }?.coerceIn(0.2f, 5f) ?: 16f / 9f
     } else 16f / 9f
 }
 
