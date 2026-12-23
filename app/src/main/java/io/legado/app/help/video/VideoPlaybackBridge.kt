@@ -391,7 +391,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         // 先取消解析任务，再使 Guarded 会话失效，防止迟到回调再次 setUp/startPlay。
         VideoPlay.stopLoading(byUser = true)
         NgVideoBridge.invalidate()
-        loadError("已停止解析")
+        loadError("已取消解析")
     }
 
     override fun loadError(message: String) {

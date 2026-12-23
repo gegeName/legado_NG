@@ -241,14 +241,20 @@ fun VideoPlayerScreen(
                                 .windowInsetsPadding(controlInsets.only(WindowInsetsSides.Horizontal))
                                 .height(2.dp), color = primary)
                     }
-                    if (state.showLoading) Column(
-                        Modifier.align(Alignment.Center).windowInsetsPadding(controlInsets),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 2.dp)
-                        if (state.resolvingEpisode) {
-                            VideoTextAction("停止解析", action = VideoPlaybackBridge::cancelEpisodeResolution)
+                    if (state.showLoading) {
+                        val loadingTitle = when {
+                            state.resolvingEpisode -> "正在解析视频"
+                            state.buffering -> "正在缓冲视频"
+                            else -> "正在准备播放"
                         }
+                        val loadingSubtitle = if (state.resolvingEpisode) "正在获取播放地址" else "请稍候"
+                        VideoLoadingContent(
+                            title = loadingTitle,
+                            subtitle = loadingSubtitle,
+                            canCancel = state.resolvingEpisode,
+                            onCancel = VideoPlaybackBridge::cancelEpisodeResolution,
+                            modifier = Modifier.align(Alignment.Center).windowInsetsPadding(controlInsets),
+                        )
                     }
                     state.error?.let { error ->
                         Column(Modifier.align(Alignment.Center).windowInsetsPadding(controlInsets)

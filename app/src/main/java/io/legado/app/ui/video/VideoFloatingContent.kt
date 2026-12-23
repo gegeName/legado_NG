@@ -67,12 +67,20 @@ fun VideoFloatingContent(owner: Any, onClose: () -> Unit, onOpen: () -> Unit,
                 else VideoPlaybackBridge.skipSuspectedAd()
             }
             .padding(horizontal = 10.dp, vertical = 6.dp), color = Color.White)
-        if (state.showLoading) Column(Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
-            if (state.resolvingEpisode) {
-                TextButton(onClick = VideoPlaybackBridge::cancelEpisodeResolution) { Text("停止解析", color = Color.White) }
+        if (state.showLoading) {
+            val loadingTitle = when {
+                state.resolvingEpisode -> "正在解析视频"
+                state.buffering -> "正在缓冲视频"
+                else -> "正在准备播放"
             }
+            val loadingSubtitle = if (state.resolvingEpisode) "正在获取播放地址" else "请稍候"
+            VideoLoadingContent(
+                title = loadingTitle,
+                subtitle = loadingSubtitle,
+                canCancel = state.resolvingEpisode,
+                onCancel = VideoPlaybackBridge::cancelEpisodeResolution,
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
         if (state.error != null) Column(Modifier.align(Alignment.Center)
             .background(Color.Black.copy(alpha = .8f)).padding(horizontal = 12.dp, vertical = 4.dp),
