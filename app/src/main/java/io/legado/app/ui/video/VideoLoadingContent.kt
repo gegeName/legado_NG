@@ -25,11 +25,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.cos
+import kotlin.math.sin
 import io.legado.app.ui.design.theme.NgTheme
 
 @Composable
@@ -92,40 +97,76 @@ private fun VideoLoadingSpinner(accent: Color, foreground: Color) {
     val rotation by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
         label = "video_loading_rotation",
     )
     val pulse by transition.animateFloat(
         initialValue = .72f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing), RepeatMode.Reverse),
         label = "video_loading_pulse",
     )
 
     Canvas(Modifier.size(42.dp)) {
-        val stroke = 3.dp.toPx()
+        val stroke = 2.8.dp.toPx()
+        val radius = size.minDimension / 2f - stroke / 2f
+        val center = Offset(size.width / 2f, size.height / 2f)
         drawCircle(
-            color = accent.copy(alpha = .16f),
-            radius = size.minDimension / 2f - stroke / 2f,
+            color = accent.copy(alpha = .13f),
+            radius = radius,
             style = Stroke(stroke),
         )
-        drawArc(
-            color = accent.copy(alpha = .9f * pulse),
-            startAngle = rotation - 55f,
-            sweepAngle = 115f,
-            useCenter = false,
-            style = Stroke(stroke, cap = StrokeCap.Round),
-        )
-        drawArc(
-            color = foreground.copy(alpha = .42f),
-            startAngle = rotation + 155f,
-            sweepAngle = 38f,
-            useCenter = false,
-            style = Stroke(stroke, cap = StrokeCap.Round),
+        withTransform({ rotate(rotation, pivot = center) }) {
+            drawArc(
+                brush = Brush.sweepGradient(
+                    listOf(
+                        accent.copy(alpha = .08f),
+                        accent.copy(alpha = .98f * pulse),
+                        foreground.copy(alpha = .78f),
+                        accent.copy(alpha = .12f),
+                    ),
+                ),
+                startAngle = -72f,
+                sweepAngle = 255f,
+                useCenter = false,
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = foreground.copy(alpha = .3f),
+                startAngle = 155f,
+                sweepAngle = 42f,
+                useCenter = false,
+                style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round),
+            )
+        }
+
+        val orbitAngle = Math.toRadians((rotation - 90f).toDouble())
+        val orbitRadius = radius * .72f
+        drawCircle(
+            color = accent.copy(alpha = .95f),
+            radius = 3.2.dp.toPx(),
+            center = Offset(
+                center.x + cos(orbitAngle).toFloat() * orbitRadius,
+                center.y + sin(orbitAngle).toFloat() * orbitRadius,
+            ),
         )
         drawCircle(
-            color = accent.copy(alpha = .22f + .12f * pulse),
-            radius = 4.dp.toPx(),
+            color = foreground.copy(alpha = .7f),
+            radius = 2.dp.toPx(),
+            center = Offset(
+                center.x - cos(orbitAngle).toFloat() * orbitRadius * .82f,
+                center.y - sin(orbitAngle).toFloat() * orbitRadius * .82f,
+            ),
+        )
+        drawCircle(
+            color = accent.copy(alpha = .16f + .16f * pulse),
+            radius = (4.2f + pulse * 1.5f).dp.toPx(),
+            center = center,
+        )
+        drawCircle(
+            color = foreground.copy(alpha = .72f),
+            radius = 1.5.dp.toPx(),
+            center = center,
         )
     }
 }
