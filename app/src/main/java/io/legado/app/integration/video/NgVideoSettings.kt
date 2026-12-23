@@ -24,8 +24,12 @@ internal fun NgVideoFeatureSettings(performanceContent: @Composable ColumnScope.
     if (Media3Features.available || lines.size > 1 || qualities.size > 1) {
         VideoSettingsSection("画面与音轨") {
             if (Media3Features.available) {
-                VideoSettingsSelectRow("画面处理", enhancement.id.toString(),
-                    VideoEnhancement.entries.map { NgFormSelectOption(it.title, it.id.toString()) }) {
+                VideoSettingsSelectRow(
+                    title = "画质处理",
+                    selectedValue = enhancement.id.toString(),
+                    options = VideoEnhancement.entries.map { NgFormSelectOption(it.title, it.id.toString()) },
+                    summary = "按视频内容选择合适的增强方式",
+                ) {
                     enhancement = VideoEnhancement.fromId(it.toInt())
                     NgVideoBridge.enhancement = enhancement
                     val position = VideoPlaybackBridge.state.value.position

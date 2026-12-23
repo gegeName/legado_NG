@@ -16,13 +16,13 @@ import androidx.media3.exoplayer.ExoPlayer
 object VideoEnhanceHelper {
 
     enum class EnhanceMode(val id: Int, val title: String) {
-        NONE(0, "关闭 (原画)"),
-        AMD_CAS(1, "AMD CAS 纹理锐化 (影视加清)"),
-        ANIME_4K(2, "Anime4K 线条重构 (动漫专刷)"),
-        SHADOW_BOOST(3, "暗光提亮 (夜景细节修复)"),
-        SMART_COMBO(4, "全能极清 (CAS 锐化 + 暗部提亮)"),
-        LANCZOS_3(5, "Lanczos-3 平滑重采样 (抗锯齿)"),
-        AMD_RCAS(6, "AMD RCAS 锐化（抑制噪点放大）");
+        NONE(0, "原画（不做处理）"),
+        AMD_CAS(1, "画面锐化（让轮廓更清晰）"),
+        ANIME_4K(2, "动漫增强（强化线条）"),
+        SHADOW_BOOST(3, "暗部提亮（看清暗处细节）"),
+        SMART_COMBO(4, "锐化 + 提亮（通用增强）"),
+        LANCZOS_3(5, "平滑缩放（减少锯齿）"),
+        AMD_RCAS(6, "低清视频锐化（减少噪点放大）");
 
         companion object {
             fun fromId(id: Int): EnhanceMode = entries.find { it.id == id } ?: NONE
