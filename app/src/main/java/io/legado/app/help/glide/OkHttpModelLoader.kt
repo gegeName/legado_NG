@@ -15,6 +15,7 @@ object OkHttpModelLoader : ModelLoader<GlideUrl?, InputStream?> {
     val sourceOriginOption = Option.memory<String>("sourceOrigin")
     val mangaOption = Option.memory<Boolean>("manga",false)
     internal val mangaBookOption = Option.memory<Book>("mangaBook")
+    internal val mangaImageCacheOption = Option.memory<String>("mangaImageCachePath")
 
     override fun buildLoadData(
         model: GlideUrl,
