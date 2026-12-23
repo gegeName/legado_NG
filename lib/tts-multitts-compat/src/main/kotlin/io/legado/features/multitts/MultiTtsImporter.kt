@@ -4,15 +4,60 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import io.legado.features.api.tts.ImportDiagnostic
 import io.legado.features.api.tts.ImportedVoice
+import io.legado.features.api.tts.MultiTtsImportFile
 import io.legado.features.api.tts.MultiTtsImportResult
 import io.legado.features.api.tts.ScriptEngineDraft
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.CancellationException
 
 object MultiTtsImporter {
     internal val gson = Gson()
+
+    fun read(
+        input: InputStream,
+        namespace: String = "default",
+        maxTextBytes: Int = 8 * 1024 * 1024,
+        checkCancelled: () -> Unit = {},
+    ): MultiTtsImportFile {
+        require(maxTextBytes > 0) { "文本配置大小限制必须大于零" }
+        val stream = PushbackInputStream(input, 4)
+        val prefix = ByteArray(4)
+        var size = 0
+        while (size < prefix.size) {
+            checkCancelled()
+            val count = stream.read(prefix, size, prefix.size - size)
+            if (count < 0) break
+            size += count
+        }
+        stream.unread(prefix, 0, size)
+        if (size >= 2 && prefix[0] == 0x50.toByte() && prefix[1] == 0x4b.toByte()) {
+            return MultiTtsImportFile.Backup(parseBackup(stream, namespace, checkCancelled))
+        }
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            checkCancelled()
+            val count = stream.read(buffer)
+            if (count < 0) break
+            require(output.size() + count <= maxTextBytes) { "朗读引擎配置超过 ${maxTextBytes / (1024 * 1024)} MiB" }
+            output.write(buffer, 0, count)
+        }
+        return MultiTtsImportFile.Text(output.toString("UTF-8").removePrefix("\uFEFF"))
+    }
+
+    fun prepareImport(
+        preview: MultiTtsImportResult,
+        mergeExisting: Boolean,
+        independentNamespace: String,
+        existingVoices: (engineId: String) -> List<ImportedVoice>,
+    ): List<ScriptEngineDraft> = preview.engines.map { original ->
+        val draft = if (mergeExisting) original else independent(original, independentNamespace)
+        if (mergeExisting) merge(draft, existingVoices(draft.id)) else draft
+    }
 
     fun parseBackup(input: InputStream, namespace: String = "default", checkCancelled: () -> Unit = {}): MultiTtsImportResult {
         require(namespace.isNotBlank() && namespace.length <= 128) { "目录命名空间为空或过长" }

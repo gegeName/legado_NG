@@ -11,6 +11,8 @@ import io.legado.features.yiciyuan.YiciyuanScriptSupport
 import io.legado.features.yiciyuan.normalizeLegacyHtmlExtractionFallbacks
 import io.legado.features.api.tts.ImportedVoice
 import io.legado.features.api.tts.JsonResponseValidation
+import io.legado.features.api.tts.MultiTtsImportFile
+import io.legado.features.api.tts.MultiTtsImportResult
 import io.legado.features.api.tts.ScriptEngineDraft
 import io.legado.features.multitts.MultiTtsImporter
 import io.legado.features.multitts.JsonResponseValidator
@@ -18,10 +20,25 @@ import java.io.InputStream
 
 /** Stateless modules initialize lazily; no settings screen or Application side effect is required. */
 object FeatureAssembly {
+    fun readMultiTtsImport(
+        input: InputStream,
+        namespace: String = "default",
+        maxTextBytes: Int = 8 * 1024 * 1024,
+        checkCancelled: () -> Unit = {},
+    ): MultiTtsImportFile = MultiTtsImporter.read(input, namespace, maxTextBytes, checkCancelled)
+
     fun importMultiTts(input: InputStream, namespace: String = "default", checkCancelled: () -> Unit = {}) =
         MultiTtsImporter.parseBackup(input, namespace, checkCancelled)
     fun mergeMultiTts(draft: ScriptEngineDraft, existing: List<ImportedVoice>) = MultiTtsImporter.merge(draft, existing)
     fun independentMultiTts(draft: ScriptEngineDraft, namespace: String) = MultiTtsImporter.independent(draft, namespace)
+    fun prepareMultiTtsImport(
+        preview: MultiTtsImportResult,
+        mergeExisting: Boolean,
+        independentNamespace: String,
+        existingVoices: (engineId: String) -> List<ImportedVoice>,
+    ): List<ScriptEngineDraft> = MultiTtsImporter.prepareImport(
+        preview, mergeExisting, independentNamespace, existingVoices,
+    )
     fun validateTtsResponse(body: String, rule: JsonResponseValidation) = JsonResponseValidator.validate(body, rule)
     fun importSource(text: String): ImportResult = YiciyuanImportAdapter.importSource(text)
     fun decompressSource(text: String): String = YiciyuanSourceConverter.decompressSource(text)

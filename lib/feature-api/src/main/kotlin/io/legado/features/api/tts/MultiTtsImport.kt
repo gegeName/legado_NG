@@ -27,6 +27,11 @@ data class MultiTtsImportResult(
     val diagnostics: List<ImportDiagnostic>,
 )
 
+sealed interface MultiTtsImportFile {
+    data class Text(val content: String) : MultiTtsImportFile
+    data class Backup(val preview: MultiTtsImportResult) : MultiTtsImportFile
+}
+
 /** Optional fixed field lookup, never an expression or script. Missing status is permitted. */
 data class JsonResponseValidation(
     val statusPath: String,

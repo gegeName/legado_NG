@@ -51,6 +51,7 @@ import io.legado.app.help.tts.generateTtsRandomNumber
 import io.legado.app.help.tts.styleOptions
 import io.legado.app.integration.tts.NgMultiTtsImportAdapter
 import io.legado.app.integration.tts.NgMultiTtsImportDialog
+import io.legado.features.api.tts.MultiTtsImportFile
 import io.legado.app.ui.design.components.compose.NG_ACTION_DIALOG_MARGIN_DP
 import io.legado.app.ui.design.components.compose.NgConfirmationContent
 import io.legado.app.ui.design.components.compose.NgListState
@@ -771,11 +772,11 @@ class TtsEngineConfigFragment : BaseFragment(0),
                     return@onSuccess
                 }
                 when (file) {
-                    is NgMultiTtsImportAdapter.FileImport.Text -> importTtsEngineText(
+                    is MultiTtsImportFile.Text -> importTtsEngineText(
                         file.content,
                         logImportFailures = true,
                     )
-                    is NgMultiTtsImportAdapter.FileImport.Backup -> {
+                    is MultiTtsImportFile.Backup -> {
                         modalDialog?.dismiss()
                         modalDialog = NgMultiTtsImportDialog.show(requireContext(), file.preview) { merge ->
                             lifecycleScope.launch {
