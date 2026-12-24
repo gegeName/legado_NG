@@ -54,6 +54,12 @@ internal class VideoAdPlaybackRecords {
     val state = mutableState.asStateFlow()
     private var nextId = 0L
     private var pending: Pending? = null
+    @Volatile private var recordingEnabled = true
+
+    fun setRecordingEnabled(enabled: Boolean) {
+        recordingEnabled = enabled
+        if (!enabled) pending = null
+    }
 
     fun newMedia() {
         pending = null
@@ -61,6 +67,7 @@ internal class VideoAdPlaybackRecords {
     }
 
     fun rulesChecked(version: Long) {
+        if (!recordingEnabled) return
         val current = state.value
         if (current.checkedRulesVersion != version) mutableState.value = current.copy(checkedRulesVersion = version)
     }
@@ -69,16 +76,19 @@ internal class VideoAdPlaybackRecords {
         positionMs: Long, names: List<String>, count: Int, version: Long,
         enabledRuleCount: Int = count, coverage: List<AdRuleCoverage> = emptyList(),
     ) {
+        if (!recordingEnabled) return
         append(AdPlaybackRecord.RuleHit(nextId++, positionMs, names.toList(), count, version, enabledRuleCount, coverage))
     }
 
     fun endpointChecked(positionMs: Long, status: AdEndpointStatus, rulesVersion: Long) {
+        if (!recordingEnabled) return
         val current = state.value
         if (current.endpointCheck?.let { it.status == status && it.rulesVersion == rulesVersion } == true) return
         mutableState.value = current.copy(endpointCheck = AdEndpointCheck(positionMs, status, rulesVersion))
     }
 
     fun endpointLearned(endMs: Long, storage: AdEndpointStorage) {
+        if (!recordingEnabled) return
         val current = state.value
         val learned = AdLearnedEndpoint(endMs, storage)
         if (learned in current.learnedEndpoints) return
@@ -93,6 +103,7 @@ internal class VideoAdPlaybackRecords {
     fun seekRequested(
         fromMs: Long, targetMs: Long, isAd: Boolean, nowMs: Long, source: AdJumpSource = AdJumpSource.LEGACY,
     ) {
+        if (!recordingEnabled) return
         if (expire(nowMs)) finish(AdJumpStatus.INTERRUPTED)
         val current = state.value
         if (current.endpointCheck != null) mutableState.value = current.copy(endpointCheck = null)
@@ -103,6 +114,7 @@ internal class VideoAdPlaybackRecords {
     }
 
     fun seekReported(positionMs: Long, nowMs: Long): AdPlaybackRecord.AdJump? {
+        if (!recordingEnabled) return null
         if (!expire(nowMs)) return null
         val current = pending ?: return null
         val updated = current.record.copy(reportedMs = positionMs)
@@ -112,6 +124,7 @@ internal class VideoAdPlaybackRecords {
     }
 
     fun observeProgress(positionMs: Long, playing: Boolean, nowMs: Long) {
+        if (!recordingEnabled) return
         if (!expire(nowMs)) return
         val record = pending?.record ?: return
         val reported = record.reportedMs ?: return

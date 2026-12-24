@@ -50,20 +50,20 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
     private var wasFrameObservable = false
     private val records = store.playbackRecords
     private var lastHint = false
-    private var prioritySource: UserAdTextRuleSnapshot? = null
-    private var prioritySnapshot: UserAdTextRuleSnapshot? = null
+    private var matchingSource: UserAdTextRuleSnapshot? = null
+    private var matchingSnapshot: UserAdTextRuleSnapshot? = null
     val fastReuseEnabled get() = store.fastReuse.value
-    internal val wantsFrames get() = store.debuggable || fastReuseEnabled || store.snapshot.enabled
+    internal val wantsFrames get() = store.debuggable || fastReuseEnabled || store.snapshot.rules.rules.any { it.enabled }
 
     private fun effectiveRules(): UserAdTextRuleSnapshot {
         val current = store.snapshot
-        if (current.enabled || !fastReuseEnabled) return current
-        if (prioritySource !== current) {
-            prioritySource = current
-            prioritySnapshot = current.copy(enabled = true)
+        if (matchingSource !== current) {
+            matchingSource = current
+            matchingSnapshot = current.copy(enabled = true)
         }
-        return checkNotNull(prioritySnapshot)
+        return checkNotNull(matchingSnapshot)
     }
+
     private val frames = Channel<Frame>(capacity = 1)
 
     init {

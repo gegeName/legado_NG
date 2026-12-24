@@ -88,6 +88,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
     val store = remember(context) { VideoAdTextRuleStore.get(context) }
     val info by store.status.collectAsState()
     val fastReuse by store.fastReuse.collectAsState()
+    val recordingEnabled by store.recordingEnabled.collectAsState()
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf(RuleDialogPage.MANAGE) }
     var busy by remember { mutableStateOf(false) }
@@ -137,7 +138,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) perform {
             store.exportTemplate(uri)
-            "模板已导出。修改示例词后，再把文件导入。"
+            "填写模板已导出。把示例词改成广告画面里实际出现的字，再导入此文件。"
         }
     }
     val currentExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -196,7 +197,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                 RuleDialogPage.TEST -> RuleTester(info.snapshot.rules.rules, close)
                 RuleDialogPage.PLAYBACK_RECORDS -> {
                     val playbackRecords by store.playbackRecords.state.collectAsState()
-                    RulePlaybackRecords(info.snapshot, fastReuse, playbackRecords, close)
+                    RulePlaybackRecords(info.snapshot, fastReuse, recordingEnabled, playbackRecords, close)
                 }
                 RuleDialogPage.LIST -> RuleList(
                     rules = info.editableRules,
@@ -247,14 +248,15 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                             OutlinedButton(
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy,
                                 onClick = { launchPicker { exporter.launch("ad-detection-rules.json") } },
-                            ) { Text("导出模板") }
+                            ) { Text("导出填写模板") }
                             Button(
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy,
                                 onClick = { replaceRules(RuleReplacement.IMPORT) },
                             ) { Text("导入规则") }
                         },
                     ) {
-                        RuleSupportingText("规则负责确认“这是广告”，不负责猜结束时间。开启快速复用后，可信片头切点或已学习的规则终点可优先复用；没有可靠终点时继续核查。")
+                        RuleSupportingText("新手照着做：①导出填写模板；②把示例词换成广告画面上真实出现的文字；③导入填写好的文件。也可以点「规则列表」直接添加，不必编辑文件。")
+                        RuleSupportingText("注意：文字规则会参与广告识别，不只是记录；命中后不代表广告已经结束，播放器还要继续找结束位置。要用文字规则，只需开启「自动识别并跳过广告」并启用对应规则。下面的播放记录开关只管记录，不影响识别和跳过。")
                         RuleSourceCard(info)
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                             RuleActionRow("规则列表", "查看、新建、编辑、启停或删除单条规则。", enabled = !busy) {
@@ -266,11 +268,11 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                             checked = fastReuse, enabled = !busy, onChange = store::setFastReuse,
                         )
                         RuleToggle(
-                            title = "播放诊断", detail = "播放时匹配规则，结果可在播放记录查看。",
-                            checked = info.snapshot.enabled, enabled = hasFile && !busy,
+                            title = "记录本次播放", detail = "只控制是否保存规则命中和广告跳转记录；关闭后不影响广告识别或自动跳过。",
+                            checked = recordingEnabled, enabled = hasFile && !busy,
                         ) { enabled -> perform {
-                            store.setEnabled(enabled)
-                            if (enabled) "播放诊断已开启。" else "播放诊断已关闭。"
+                            store.setRecordingEnabled(enabled)
+                            if (enabled) "播放记录已开启。" else "播放记录已关闭。"
                         } }
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                             RuleActionRow("播放记录", "查看规则命中、广告跳转来源和播放器落点。", enabled = !busy) {
@@ -279,7 +281,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                         }
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                             Column {
-                                RuleActionRow("规则字段说明", "查看每个字段怎么填、有哪些可选值。", enabled = true) {
+                                RuleActionRow("模板怎么填", "用简单例子说明每项设置；想手动编辑文件时再看字段细节。", enabled = true) {
                                     goTo(RuleDialogPage.GUIDE)
                                 }
                                 HorizontalDivider(Modifier.padding(horizontal = 14.dp))
@@ -350,6 +352,7 @@ private fun RuleDialogFrame(
 private fun RulePlaybackRecords(
     snapshot: UserAdTextRuleSnapshot,
     fastReuse: Boolean,
+    recordingEnabled: Boolean,
     recordState: AdPlaybackRecordState,
     onBack: () -> Unit,
 ) {
@@ -364,7 +367,7 @@ private fun RulePlaybackRecords(
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     RuleSupportingText("规则命中只确认广告；跳转还需要终点证据。可用片头切点会优先直跳，否则继续终点定位。每条跳转会显示实际采用的证据。")
                     RuleSupportingText(when {
-                        !snapshot.enabled && !fastReuse -> "规则诊断与快速复用均未开启。"
+                        !recordingEnabled -> "播放记录已关闭；广告检测仍正常运行，此时不会新增记录。"
                         snapshot.rules.rules.none { it.enabled } -> "没有启用的规则。"
                         recordState.checkedRulesVersion != snapshot.version ->
                             "还没检查到画面。请开启「自动识别并跳过广告」，保持画面可见并正常播放。"
@@ -618,12 +621,20 @@ private fun RuleSourceCard(info: VideoAdTextRuleStore.Status) {
 @Composable
 private fun RuleFieldGuide(onBack: () -> Unit) {
     RuleDialogContent(
-        title = "规则字段说明",
+        title = "模板怎么填",
         actions = {
             OutlinedButton(onBack, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("返回规则") }
         },
     ) {
-        RuleSupportingText("可在规则列表里直接编辑。若要手写文件，建议从导出模板开始。文件须为 UTF-8 JSON，最多 ${UserAdTextRuleParser.MAX_FILE_BYTES / 1024} KiB；下面列出的字段都要保留。")
+        RuleSupportingText("最简单的办法：返回后点「规则列表」直接新增规则，不用管文件格式。下面说明的是导出模板里的各项；手动改文件时，保留原有字段，只改你看得懂的示例内容。")
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("先记住这三点", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                RuleSupportingText("•「terms」填广告画面里能看到的字，不是视频标题或你猜的内容。")
+                RuleSupportingText("•「ANY」表示看到任意一个词就算命中；新手先用它最容易理解。")
+                RuleSupportingText("• 命中只表示“可能是广告”，不等于广告结束；播放器还要继续找结束位置。")
+            }
+        }
         RuleFieldSection(
             "文件格式",
             "version" to "规则文件的版本，固定写数字 1，不加引号。",
@@ -638,17 +649,17 @@ private fun RuleFieldGuide(onBack: () -> Unit) {
         RuleFieldSection(
             "匹配条件",
             "match" to "把下面的 mode、terms 和 exclude 放在同一个对象里。",
-            "match.mode" to "填 \"ANY\"：任一词命中；填 \"ALL\"：所有词都要在同一个 OCR 文字块内命中；填 \"MAJORITY\"：同一帧指定范围内达到或超过一半关键词命中，可跨文字块。",
-            "match.terms" to "要找的文字，如 [\"下载某某客户端\"]。填 1–${UserAdTextRuleParser.MAX_TERMS} 个短语，每个最多 ${UserAdTextRuleParser.MAX_TERM_LENGTH} 个字符。按字面包含匹配，不支持正则。",
-            "match.exclude" to "任一词/全部词按块排除；过半模式在检查范围内出现排除词就否决该帧。没有排除词填 []，最多 ${UserAdTextRuleParser.MAX_TERMS} 个，每个最多 ${UserAdTextRuleParser.MAX_TERM_LENGTH} 个字符。",
-            "scope" to "填 \"CENTER\" 只匹配画面中央的文字，填 \"ANY\" 不限位置。建议先用 CENTER，减少角标和字幕误命中。",
-            "minConsecutiveFrames" to "连续命中多少个不同 OCR 采样帧后才确认广告，范围 1–5。每帧必须满足本规则的匹配词条件；未命中会从 0 重新计数。",
+            "match.mode" to "决定关键词怎么判断：ANY（推荐）=看到任意一个词就命中；ALL=列出的词都要出现；MAJORITY=出现一半或以上就命中。",
+            "match.terms" to "广告画面上实际出现的字，例如 [\"下载某某客户端\"]。改成你视频里的广告词；只要画面文字包含它就算找到。",
+            "match.exclude" to "不想误认成广告时用来排除某些字。暂时不需要就保持 []，不用改。",
+            "scope" to "文字出现在哪里：CENTER=画面中间（推荐，较少误认角标）；ANY=画面任何位置。",
+            "minConsecutiveFrames" to "连续多少次看到匹配文字才确认。数字越大越不容易误判，但确认会慢一点；先保持模板里的 1 即可。",
         )
         RuleFieldSection(
             "命中后如何跳过",
-            "规则命中" to "只确认当前画面符合广告文字条件，不把命中时刻当作广告结束时间。",
-            "片头切点" to "若播放源已提供可信的 HLS 片头切点，确认规则后可直接跳到切点；不需要等待完整声音模板。",
-            "没有切点" to "继续原有的终点定位和其他证据核验；成功核查后可学习终点。快速复用开启时，同一规则下相同的关键词组合（至少两个）再次命中，可在其他视频尝试复用；特征不足或终点冲突时仍会重新核查。",
+            "规则命中" to "规则只告诉播放器“这段画面像广告”，不表示广告已经结束。",
+            "片头切点" to "如果视频提供了可靠的广告结束位置，播放器可以直接跳过去。",
+            "没有切点" to "播放器会继续检查广告在哪里结束；开启快速复用后，之后遇到相似广告时可能更快定位。",
         )
         RuleSupportingText("应用内编辑不会改动原文件，可用「导出当前规则」备份。「测试规则」只检查文字匹配，不会触发广告跳过。")
     }

@@ -89,5 +89,18 @@ class VideoAdPlaybackRecordsTest {
         assertEquals(AdPlaybackRecordState(), records.state.value)
     }
 
+    @Test fun disablingPlaybackRecordsDoesNotCreateRuleOrJumpHistory() {
+        val records = VideoAdPlaybackRecords()
+        records.rulesChecked(1)
+        records.ruleHit(1_000, listOf("推广词"), 1, version = 1)
+        records.setRecordingEnabled(false)
+        records.rulesChecked(2)
+        records.ruleHit(2_000, listOf("另一条"), 1, version = 2)
+        records.seekRequested(2_000, 20_000, isAd = true, nowMs = 10)
+        records.seekReported(20_000, nowMs = 20)
+        assertEquals(listOf("推广词"), (records.state.value.events.single() as AdPlaybackRecord.RuleHit).names)
+        assertEquals(1L, records.state.value.checkedRulesVersion)
+    }
+
     private fun VideoAdPlaybackRecords.jump() = state.value.events.first() as AdPlaybackRecord.AdJump
 }

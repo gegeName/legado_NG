@@ -49,12 +49,20 @@ internal class VideoAdTextRuleStore private constructor(context: Context) {
     private val options = context.getSharedPreferences("video_ad_rules_options", Context.MODE_PRIVATE)
     private val mutableFastReuse = MutableStateFlow(options.getBoolean("fast_reuse", false))
     val fastReuse = mutableFastReuse.asStateFlow()
+    private val mutableRecordingEnabled = MutableStateFlow(options.getBoolean("recording_enabled", true))
+    val recordingEnabled = mutableRecordingEnabled.asStateFlow()
+    fun setRecordingEnabled(enabled: Boolean) {
+        options.edit().putBoolean("recording_enabled", enabled).apply()
+        mutableRecordingEnabled.value = enabled
+        playbackRecords.setRecordingEnabled(enabled)
+    }
 
     fun setFastReuse(enabled: Boolean) {
         options.edit().putBoolean("fast_reuse", enabled).apply()
         mutableFastReuse.value = enabled
     }
     private val resolver = context.contentResolver
+
     private val file = AtomicFile(File(context.noBackupFilesDir, "video-ad-text-rules-v1"))
     private val lock = Mutex()
     private var initialized = false
@@ -65,6 +73,7 @@ internal class VideoAdTextRuleStore private constructor(context: Context) {
     internal val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     init {
+        playbackRecords.setRecordingEnabled(mutableRecordingEnabled.value)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { lock.withLock { initialize() } }
     }
 
@@ -111,11 +120,6 @@ internal class VideoAdTextRuleStore private constructor(context: Context) {
         if (saved?.hasLocalChanges == true && !confirmed) {
             throw UserAdTextRuleFormatException("规则", "存在应用内修改，请确认后再覆盖")
         }
-    }
-
-    suspend fun setEnabled(enabled: Boolean) = update {
-        val current = saved ?: throw IllegalArgumentException("请先导入规则文件")
-        persist(current.copy(enabled = enabled), snapshot.rules, status.value.editableRules)
     }
 
     suspend fun exportTemplate(uri: Uri) = withContext(Dispatchers.IO) {
