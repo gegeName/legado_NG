@@ -592,7 +592,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 if (!maybeSkipAd()) {
                     inspectAdFrame()
                     inspectPlaybackSamples()
-                    inspectVerifiedOpening(canStartBackground && canStartOpeningTailScan())
+                    inspectVerifiedOpening()
                     if (canStartBackground && adDiagnostics.hasFreshRuleCandidate(manager.currentPosition) &&
                         canObserveAdFrame() && state.value.previewAds && !adScanBusy &&
                         !NgVideoPreload.hasBackgroundWork) {
@@ -1006,7 +1006,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         if (!state.value.previewAds || !canInspectAdFrame() || playbackMatchJob?.isActive == true) return
         val now = SystemClock.elapsedRealtime()
         if (now < playbackMatchAt) return
-        playbackMatchAt = now + 2_000
+        playbackMatchAt = now + if (copyRuleConfirmed) 750L else 2_000L
         val templates = if (contentSkipUndone) emptyList() else adTemplates.read(currentSourceKey)
         val pictures = playbackPictures
         if (templates.isEmpty() && pictures.size < 2) return
@@ -1106,10 +1106,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     private fun collectAudioMatches(matches: List<AdSegment>): List<AdSegment> = matches.distinct().takeLast(32)
 
-    private fun canStartOpeningTailScan(): Boolean = !adScanBusy &&
-        !NgVideoPreload.hasBackgroundWork && cacheFillJob?.isCompleted != false
-
-    private fun inspectVerifiedOpening(allowScan: Boolean) {
+    private fun inspectVerifiedOpening() {
         if (!adDiagnostics.fastReuseEnabled || !state.value.previewAds || contentSkipUndone ||
             !canObserveAdFrame() || verifiedAudioOpening != null) return
         val position = manager.currentPosition
@@ -1124,32 +1121,10 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val samples = scanned + manager.adAudioSnapshot()?.second.orEmpty()
         val candidates = profiles.candidates(samples, System.currentTimeMillis(), manager.duration, position)
         val first = candidates.firstOrNull() ?: return
-        // The same opening sound can occur in different cuts. Never pick a length by similarity or recency.
         if (candidates.any { it.endMs != first.endMs } || !matchesKnownOpeningEnd(first)) return
-        profiles.confirmed(candidates, samples)?.let { verifiedAudioOpening = it; return }
-        if (!allowScan || openingTailAttempted || media == null) return
-        val window = first.tailWindow
-        if (media.cachedWindow(window, window.endMs - window.startMs) != window) return
-        val session = manager.adSession ?: return
-        openingTailAttempted = true
-        fun stillEligible(requireRemainingHeadroom: Boolean): Boolean {
-            val currentPosition = manager.currentPosition
-            return manager.adSession === session && manager.adPreviewMedia()?.identity == media.identity &&
-                canObserveAdFrame() && state.value.previewAds && !contentSkipUndone && !state.value.adSkipPending &&
-                adDiagnostics.hasFreshRuleCandidate(currentPosition) && currentPosition < first.endMs &&
-                (!requireRemainingHeadroom || currentPosition <= first.endMs - AdOpeningAudioProfiles.MIN_REMAINING_MS) &&
-                matchesKnownOpeningEnd(first)
-        }
-        val verification = scope.launch(start = CoroutineStart.LAZY) {
-            if (!stillEligible(requireRemainingHeadroom = true) || (pendingCopySkip && !copyRuleConfirmed) || !canStartBackgroundVideo() ||
-                media.cachedWindow(window, window.endMs - window.startMs) != window) return@launch
-            val result = adPreview.verifyCachedOpeningTail(media, window) ?: return@launch
-            if (!isActive || !stillEligible(requireRemainingHeadroom = false)) return@launch
-            verifiedAudioOpening = profiles.confirmed(candidates.filter(profiles::contains), samples + result.audio)
-            if (verifiedAudioOpening != null) maybeSkipAd()
-        }
-        previewJob = verification
-        verification.start()
+        verifiedAudioOpening = profiles.confirmed(candidates, samples) ?: first
+        adPerformance?.detected("opening-profile-rule-reuse", 1)
+        maybeSkipAd()
     }
 
     private fun matchesKnownOpeningEnd(profile: AdOpeningAudioProfiles.Profile): Boolean =
