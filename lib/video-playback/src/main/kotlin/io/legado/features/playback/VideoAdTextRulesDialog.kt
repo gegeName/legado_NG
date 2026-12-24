@@ -254,7 +254,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                             ) { Text("导入规则") }
                         },
                     ) {
-                        RuleSupportingText("文字命中本身不会跳过广告。开启快速复用后，才用命中结果优先核验已学过的片头。")
+                        RuleSupportingText("规则负责确认“这是广告”，不负责猜结束时间。有可用片头切点时直接跳过；没有时继续原有终点定位。")
                         RuleSourceCard(info)
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                             RuleActionRow("规则列表", "查看、新建、编辑、启停或删除单条规则。", enabled = !busy) {
@@ -262,7 +262,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                             }
                         }
                         RuleToggle(
-                            title = "快速复用广告终点", detail = "没有可复用终点时继续常规检测，确认后会学习。声音核验需要开启预扫。",
+                            title = "快速复用广告终点", detail = "复用已确认的广告终点；没有可用终点时继续常规定位。声音模板核验需要开启预扫。",
                             checked = fastReuse, enabled = !busy, onChange = store::setFastReuse,
                         )
                         RuleToggle(
@@ -362,7 +362,7 @@ private fun RulePlaybackRecords(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    RuleSupportingText("文字命中不等于跳转。每条跳转单独显示它采用的证据。")
+                    RuleSupportingText("规则命中只确认广告；跳转还需要终点证据。可用片头切点会优先直跳，否则继续终点定位。每条跳转会显示实际采用的证据。")
                     RuleSupportingText(when {
                         !snapshot.enabled && !fastReuse -> "规则诊断与快速复用均未开启。"
                         snapshot.rules.rules.none { it.enabled } -> "没有启用的规则。"
@@ -644,7 +644,13 @@ private fun RuleFieldGuide(onBack: () -> Unit) {
             "scope" to "填 \"CENTER\" 只匹配画面中央的文字，填 \"ANY\" 不限位置。建议先用 CENTER，减少角标和字幕误命中。",
             "minConsecutiveFrames" to "连续命中多少个不同 OCR 采样帧后才确认广告，范围 1–5。每帧必须满足本规则的匹配词条件；未命中会从 0 重新计数。",
         )
-        RuleSupportingText("在应用内编辑不会改动原文件，可用「导出当前规则」备份。用「测试规则」可以检查单次命中，不会触发广告跳过。")
+        RuleFieldSection(
+            "命中后如何跳过",
+            "规则命中" to "只确认当前画面符合广告文字条件，不把命中时刻当作广告结束时间。",
+            "片头切点" to "若播放源已提供可信的 HLS 片头切点，确认规则后可直接跳到切点；不需要等待完整声音模板。",
+            "没有切点" to "继续原有的终点定位和其他证据核验；找到终点后再跳过。快速复用开启时，也会尝试复用已验证的终点。",
+        )
+        RuleSupportingText("应用内编辑不会改动原文件，可用「导出当前规则」备份。「测试规则」只检查文字匹配，不会触发广告跳过。")
     }
 }
 
