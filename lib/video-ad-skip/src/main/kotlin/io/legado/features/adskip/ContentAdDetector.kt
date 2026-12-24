@@ -35,7 +35,9 @@ object ContentAdDetector {
             sample.take(8).count { it == MISSING_AUDIO } <= 1 &&
             sample.takeLast(8).count { it == MISSING_AUDIO } <= 1
 
-    fun match(templates: List<List<Int>>, audio: Map<Long, Int>): List<AdSegment> {
+    fun match(
+        templates: List<List<Int>>, audio: Map<Long, Int>, mergeMatches: Boolean = true,
+    ): List<AdSegment> {
         if (audio.isEmpty()) return emptyList()
         val matches = mutableListOf<AdSegment>()
         val starts = audio.keys.sorted()
@@ -64,7 +66,7 @@ object ContentAdDetector {
                 nextStart = range.endMs
             }
         }
-        return mergeAdSegments(matches)
+        return if (mergeMatches) mergeAdSegments(matches) else matches.distinct()
     }
 
     fun learnTail(segment: AdSegment, audio: Map<Long, Int>): List<Int> =
@@ -250,6 +252,10 @@ object ContentAdDetector {
         val center = positionMs / AUDIO_STEP_MS * AUDIO_STEP_MS
         return (-2L..2L).count { audio[center + it * AUDIO_STEP_MS] == NO_SOUND } >= 2
     }
+
+    internal fun matchesOpeningFingerprint(sample: List<Int>, audio: Map<Long, Int>, start: Long): Boolean =
+        sample.indices.all { audio[start + it * AUDIO_STEP_MS]?.let { value -> value > 0 } == true } &&
+            matchesPart(sample, audio, start, 0, sample.size)
 
     private fun matchesPart(sample: List<Int>, audio: Map<Long, Int>, start: Long, from: Int, to: Int): Boolean {
         var misses = 0

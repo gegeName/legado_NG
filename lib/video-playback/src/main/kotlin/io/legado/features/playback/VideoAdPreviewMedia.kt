@@ -31,6 +31,7 @@ class VideoAdPreviewMedia(
     // Compare by identity. A different playlist snapshot can have a different advertisement timeline.
     val identity: Any = playlist ?: entityTag ?: item
 
+    val strongVersionTag get() = entityTag
     val hlsSnapshot get() = playlist
     val hasSegmentCache get() = playlist != null && segments != null
 

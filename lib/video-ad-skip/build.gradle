@@ -1,3 +1,6 @@
 plugins { id 'org.jetbrains.kotlin.jvm' }
 kotlin { jvmToolchain(17) }
-dependencies { testImplementation libs.junit }
+dependencies {
+    implementation libs.gson
+    testImplementation libs.junit
+}

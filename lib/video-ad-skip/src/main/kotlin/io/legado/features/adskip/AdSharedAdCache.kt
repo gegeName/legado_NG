@@ -52,6 +52,7 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
 
     /** One entry per ad creative, addressed by a stable group id derived from its aliases. */
     private val records = LinkedHashMap<String, Record>()
+    val openingAudio = AdOpeningAudioProfiles()
 
     /** 旧版可能把片头中途识别的时刻又加上整段时长。只淘汰同一签名且有片头记录佐证的偏移项。 */
     fun discardShiftedOpenings(intervals: AdSkipCache, now: Long): Boolean {
@@ -70,7 +71,10 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
     /** Load a previously serialized snapshot. Malformed lines are ignored. */
     fun load(raw: String) {
         records.clear()
-        raw.lineSequence().take(maxEntries).forEach { line ->
+        openingAudio.clear()
+        raw.lineSequence().filter { it.startsWith(AdOpeningAudioProfiles.PREFIX) }
+            .take(AdOpeningAudioProfiles.MAX_PROFILES).forEach(openingAudio::loadLine)
+        raw.lineSequence().filterNot { it.startsWith(AdOpeningAudioProfiles.PREFIX) }.take(maxEntries).forEach { line ->
             val parts = line.split('|', limit = 5)
             if (parts.size < 3) return@forEach
             val keys = parts[1].split(' ').map(::safeKey).filter { it.isNotBlank() }.toSet()
@@ -98,6 +102,10 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
             if (r.tail.isNotEmpty() || r.manual || r.verified) {
                 append('|').append(r.tail.joinToString(",")).append('|').append(when { r.manual -> "manual"; r.verified -> "verified"; else -> "scan" })
             }
+        }
+        openingAudio.serializedLines().forEach { line ->
+            if (isNotEmpty()) append('\n')
+            append(line)
         }
     }
 
@@ -193,7 +201,10 @@ class AdSharedAdCache(private val maxEntries: Int = 64) {
         }
     }
 
-    fun clear() = records.clear()
+    fun clear() {
+        records.clear()
+        openingAudio.clear()
+    }
 
     /** Serialization-safe key: drop the delimiters/whitespace used by the flat file format. */
     private fun safeKey(raw: String): String =

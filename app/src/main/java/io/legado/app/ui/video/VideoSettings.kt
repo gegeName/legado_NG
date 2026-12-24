@@ -35,6 +35,7 @@ import io.legado.app.model.VideoPlay
 import io.legado.app.integration.video.NgVideoFeatureSettings
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.app.help.video.VideoPlaybackBridge
+import io.legado.features.playback.VideoAdTextRulesDialog
 import io.legado.app.utils.toastOnUi
 import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.compose.NgDialog
@@ -49,13 +50,16 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
     var framePreview by remember { mutableStateOf(VideoPlay.framePreviewEnabled) }
     var speed by remember { mutableIntStateOf(VideoPlay.longPressSpeed) }
     var picker by rememberSaveable { mutableStateOf(false) }
+    var adRules by rememberSaveable { mutableStateOf(false) }
     var decoderFallback by remember { mutableStateOf(VideoPlay.decoderFallback) }
     var preopen by remember { mutableStateOf(NgVideoPreload.enabled) }
     var detailPreload by remember { mutableStateOf(NgVideoPreload.detailEnabled) }
     val playback by VideoPlaybackBridge.state.collectAsState()
     val context = LocalContext.current
     val scrollState = rememberScrollState()
-    if (picker) {
+    if (adRules) {
+        VideoAdTextRulesDialog(onDismiss = { adRules = false })
+    } else if (picker) {
         Dialog(onDismissRequest = { picker = false }) {
             VideoHoldSpeedPicker(speed, { picker = false }) {
                 speed = it; VideoPlay.longPressSpeed = it; picker = false
@@ -99,6 +103,10 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
                         val next = (level + 1) % sensitivityLabels.size
                         VideoPlaybackBridge.setAdSensitivity(next)
                         context.toastOnUi("检测灵敏度：${sensitivityLabels[next]}")
+                    }
+                    VideoSettingsDivider()
+                    VideoSettingsValueRow("本地广告文字规则", "管理", "导入、编辑后重载并测试，仅用于诊断") {
+                        adRules = true
                     }
                     VideoSettingsDivider()
                     VideoSettingsValueRow("已学习的广告", "清除", "清除广告声音、文案特征和已保存的跳过区间") {

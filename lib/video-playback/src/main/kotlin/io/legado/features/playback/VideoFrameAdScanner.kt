@@ -16,6 +16,7 @@ import androidx.core.graphics.get
 
 /** Samples the attached player output. ML Kit runs recognition off the playback thread. */
 class VideoFrameAdScanner {
+    var diagnostics: VideoAdDiagnostics? = null
     private var params = AdDetectionParams.STANDARD
     private var detector = AdFrameTextDetector(params)
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
@@ -33,13 +34,19 @@ class VideoFrameAdScanner {
         onCopyAdEnd: ((Long) -> Unit)? = null,
         onCopyAdCancel: (() -> Unit)? = null,
         isKnownOpening: ((Long, Set<String>) -> Boolean)? = null,
+        canReportDiagnostics: (() -> Boolean)? = null,
     ) {
         sampling = true
         val now = SystemClock.elapsedRealtime()
         val recognizeText = !inFlight && now >= nextSampleAt
         if (!recognizeText && onPicture == null) return
         if (recognizeText) scheduleNext(now, positionMs)
-        val bitmap = runCatching { capture(if (recognizeText) 720 else 48) }.getOrNull() ?: return
+        val observer = if (recognizeText) diagnostics?.takeIf { it.wantsFrames } else null
+        val ticket = observer?.takeIf { canReportDiagnostics?.invoke() != false }?.beginFrame()
+        val bitmap = runCatching { capture(if (recognizeText) 720 else 48) }.getOrNull() ?: run {
+            if (ticket != null) observer.unavailable(ticket, positionMs, "capture_unavailable")
+            return
+        }
         if (onPicture != null) runCatching {
             adPicture(positionMs) { x, y ->
                 val color =
@@ -61,20 +68,31 @@ class VideoFrameAdScanner {
                 bitmap.recycle()
                 if (sampleGeneration != generation) return@addOnCompleteListener
                 if (!task.isSuccessful) {
+                    if (ticket != null) observer.unavailable(ticket, positionMs, "ocr_failed")
                     onRecognitionFailure(positionMs)
                     return@addOnCompleteListener
                 }
                 previousOcrFailed = false
                 val blocks = task.result.adTextBlocks(frameW, frameH)
+                var copyMatched = false
+                val copy = if (ticket != null && onCopyAd != null) { range: AdSegment, keys: Set<String> ->
+                    copyMatched = true
+                    onCopyAd(range, keys)
+                } else onCopyAd
                 val segment = detector.inspect(
-                    positionMs, durationMs, now, blocks, onCopyAd, onCopyAdEnd, onCopyAdCancel, isKnownOpening,
+                    positionMs, durationMs, now, blocks, copy, onCopyAdEnd, onCopyAdCancel, isKnownOpening,
                 )
                 scheduleNext(now, positionMs)
+                if (ticket != null) {
+                    if (canReportDiagnostics?.invoke() == false) observer.unavailable(ticket, positionMs, "not_observable")
+                    else observer.sampled(ticket, positionMs, now, blocks, segment != null, copyMatched, canReportDiagnostics)
+                }
                 segment?.let(onAd)
             }
         } catch (_: RuntimeException) {
             bitmap.recycle()
             inFlight = false
+            if (ticket != null) observer.unavailable(ticket, positionMs, "ocr_failed")
             onRecognitionFailure(positionMs)
         }
     }
@@ -106,6 +124,7 @@ class VideoFrameAdScanner {
     }
 
     fun reset() {
+        diagnostics?.invalidateFrames()
         sampling = false
         previousOcrFailed = false
         generation++

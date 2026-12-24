@@ -67,16 +67,25 @@ class VideoAdPreview(private val context: Context, private val performance: () -
             inspectCopy = inspectCopy, maxReadBytes = if (cacheOnly) DEFAULT_READ_BYTES else 6L * 1024 * 1024)
     }
 
+    suspend fun verifyCachedOpeningTail(media: VideoAdPreviewMedia, window: AdSegment): Result? =
+        withTimeoutOrNull(4_000L) {
+            scan(media, window, picture = false, openingTemplates = emptyList(), cacheOnly = true,
+                maxReadBytes = 3L * 1024 * 1024)
+        }
+
     suspend fun learnAudio(media: VideoAdPreviewMedia, range: AdSegment, cacheOnly: Boolean): Result? =
         scan(media, range, picture = false, openingTemplates = emptyList(), cacheOnly = cacheOnly)
 
     suspend fun scanOpeningAudio(
         media: VideoAdPreviewMedia, range: AdSegment, templates: List<List<Int>>, cacheOnly: Boolean,
-    ): Result? = scan(media, range, picture = false, openingTemplates = templates, cacheOnly = cacheOnly)
+        mergeMatches: Boolean = true,
+    ): Result? = scan(media, range, picture = false, openingTemplates = templates, cacheOnly = cacheOnly,
+        mergeMatches = mergeMatches)
 
     private suspend fun scan(
         media: VideoAdPreviewMedia, range: AdSegment, picture: Boolean, openingTemplates: List<List<Int>>,
         cacheOnly: Boolean, maxReadBytes: Long = DEFAULT_READ_BYTES, inspectCopy: Boolean = false,
+        mergeMatches: Boolean = true,
     ): Result? {
         var scan: Scan? = null
         val trace = performance()
@@ -87,7 +96,8 @@ class VideoAdPreview(private val context: Context, private val performance: () -
         }
         try {
             return suspendCancellableCoroutine { continuation ->
-                val current = Scan(media, range, picture, openingTemplates, cacheOnly, maxReadBytes, trace?.previewBytes, inspectCopy) { result ->
+                val current = Scan(media, range, picture, openingTemplates, cacheOnly, maxReadBytes,
+                    trace?.previewBytes, inspectCopy, mergeMatches) { result ->
                     if (continuation.isActive) continuation.resume(result)
                 }
                 scan = current
@@ -127,6 +137,7 @@ class VideoAdPreview(private val context: Context, private val performance: () -
         private val maxReadBytes: Long,
         private val networkBytes: VideoNetworkBytes?,
         inspectCopy: Boolean,
+        private val mergeMatches: Boolean,
         private val complete: (Result?) -> Unit,
     ) : Player.Listener {
         private val openingScan = openingTemplates.isNotEmpty()
@@ -144,7 +155,7 @@ class VideoAdPreview(private val context: Context, private val performance: () -
                     val latest = samples.keys.lastOrNull() ?: -1L
                     if (latest > lastCheckedSample) {
                         lastCheckedSample = latest
-                        val matches = ContentAdDetector.match(openingTemplates, samples)
+                        val matches = ContentAdDetector.match(openingTemplates, samples, mergeMatches)
                         if (matches.isNotEmpty()) {
                             stop()
                             complete(Result(samples, emptyList(), matches))
@@ -239,7 +250,7 @@ class VideoAdPreview(private val context: Context, private val performance: () -
                 complete(null)
                 return
             }
-            complete(Result(signatures, pictures, ContentAdDetector.match(openingTemplates, signatures),
+            complete(Result(signatures, pictures, ContentAdDetector.match(openingTemplates, signatures, mergeMatches),
                 frames.copySnapshot().mapKeys { it.key + range.startMs }))
         }
 

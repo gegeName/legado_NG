@@ -62,6 +62,19 @@ class AdSkipCache(
         return true
     }
 
+    /** Versioned evidence keeps competing bounds separate so playback can reject conflicts. */
+    fun rememberExact(key: String, segment: AdSegment, now: Long): Boolean {
+        if (key.isBlank() || segment.endMs - segment.startMs < MIN_AD_MS) return false
+        val existing = sources.getOrPut(key) { mutableListOf() }
+        val old = existing.firstOrNull { it.startMs == segment.startMs && it.endMs == segment.endMs }
+        if (old != null && now - old.createdAt in 0L..60_000L) return false
+        if (old != null) existing.remove(old)
+        existing.add(Record(segment.startMs, segment.endMs, now))
+        if (existing.size > maxPerSource) existing.removeAt(0)
+        if (sources.size > maxSources) sources.remove(sources.keys.first())
+        return true
+    }
+
     internal fun discardExact(startMs: Long, endMs: Long, createdAt: Long) {
         val stale = Record(startMs, endMs, createdAt)
         sources.values.forEach { it.remove(stale) }

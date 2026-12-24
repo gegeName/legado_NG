@@ -46,6 +46,7 @@ interface VideoPlaybackListener {
     fun onAutoCompletion()
     fun onCompletion()
     fun onBufferingUpdate(percent: Int)
+    fun onSeekPositionReported(positionMs: Long, adjusted: Boolean) = Unit
     fun onSeekComplete()
     fun onError(what: Int, extra: Int)
     fun onInfo(what: Int, extra: Int)
@@ -313,6 +314,14 @@ internal class Media3VideoEngine {
         player = created
         var liveRecoveryUsed = false
         created.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
+            ) {
+                if (player !== created) return
+                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    listener?.onSeekPositionReported(newPosition.positionMs, reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
+                }
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (player !== created) return
                 listener?.onInfo(if (playbackState == Player.STATE_BUFFERING) 701 else 702, 0)
