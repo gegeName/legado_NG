@@ -21,6 +21,7 @@ class CopyAdLocator(
 
     fun observe(samples: Map<Long, Boolean>) {
         readings = (readings + samples).toSortedMap()
+        if (samples.any { it.value }) deadline = minOf(initialDeadline + ContentAdDetector.MAX_AD_MS, deadline + 5_000L)
         revision++
     }
 
@@ -34,7 +35,7 @@ class CopyAdLocator(
 
     fun reusableOpeningAt(positionMs: Long, durationMs: Long, lastTextMs: Long): AdSegment? {
         val end = reusableEnd(lastTextMs) ?: return null
-        if (end !in 5_000L..durationMs || positionMs < 0 || end <= positionMs + 1_500L) return null
+        if (end !in 5_000L..durationMs || positionMs < 0 || end <= positionMs) return null
         return AdSegment(0L, end)
     }
 
@@ -123,7 +124,7 @@ class CopyAdLocator(
         coveredUntil = maxOf(coveredUntil, window.endMs)
         // 首次识别较长广告需连续扫描多段。只有实际扫到仍在播放的广告才延长等待。
         if (readings.any { (time, visible) -> visible && time >= coveredUntil - 2_000L }) {
-            deadline = minOf(initialDeadline + 10_000L, deadline + 5_000L)
+            deadline = minOf(initialDeadline + ContentAdDetector.MAX_AD_MS, deadline + 5_000L)
         }
     }
 
@@ -134,7 +135,7 @@ class CopyAdLocator(
 
     fun confirmedTarget(nowMs: Long, positionMs: Long, visualEnd: Long?, lastTextMs: Long): Long? =
         visualEnd?.takeIf {
-            !expired(nowMs) && positionMs >= startMs && it > positionMs + 1_500L &&
+            !expired(nowMs) && positionMs >= startMs && it > positionMs &&
                 it > lastTextMs && it in (startMs + 5_000L)..latestEnd
         }
 }

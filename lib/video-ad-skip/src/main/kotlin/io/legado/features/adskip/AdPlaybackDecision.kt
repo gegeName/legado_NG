@@ -5,7 +5,7 @@ enum class AdJumpSource(val label: String) {
     HLS_COPY("广告文案与片单切点"), LOCAL_RULE_HLS("本地规则与片单切点"),
     LOCAL_RULE_REUSE("本地规则已学习终点"),
     HLS_REUSE("已验证的片头片单"), AUDIO("完整声音模板"), AUDIO_REUSE("片头声音短验证"),
-    SAME_VIDEO("同一视频缓存"), COPY_VERIFIED("广告画面与片尾核验"), COUNTDOWN("画面倒计时"),
+    SAME_VIDEO("同一视频缓存"), COPY_VERIFIED("广告画面与片尾核验"), COPY_REUSE("已验证广告时长复用"), COUNTDOWN("画面倒计时"),
     LOCAL_RULE("本地规则与广告片尾核验"), LOCAL_RULE_AUDIO("本地规则确认 + 声音终点"),
 }
 
@@ -47,25 +47,31 @@ object AdPlaybackDecision {
         val valid = (verified + live + versioned).filter { it.segment.endMs <= durationMs }
         val atPosition = valid.filter { positionMs in it.segment.startMs until it.segment.endMs }
         atPosition.firstOrNull { it.source == AdJumpSource.MANUAL }?.let { return AdJumpDecision.Ready(it) }
+        atPosition.firstOrNull { it.source == AdJumpSource.COPY_REUSE }?.let { return AdJumpDecision.Ready(it) }
         val confirmed = atPosition.filter { it.source != AdJumpSource.COUNTDOWN }
         val active = confirmed.ifEmpty { atPosition }
         if (active.isEmpty()) return AdJumpDecision.Blocked(
             if (valid.any { positionMs - it.segment.endMs in 0..UserAdTextRuleMatcher.MAX_SAMPLE_GAP_MS }) AdJumpBlock.ENDPOINT_PASSED else AdJumpBlock.NO_ENDPOINT,
         )
-        val chosen = agree(active) ?: return AdJumpDecision.Blocked(AdJumpBlock.CONFLICTING_ENDPOINTS)
-        // Passing the shorter of two overlapping ranges does not make the longer one trustworthy.
-        if (valid.any {
-                it.source != AdJumpSource.COUNTDOWN && it.segment.endMs <= positionMs &&
-                    chosen.segment.startMs < it.segment.endMs && it.segment.startMs < chosen.segment.endMs
-            }) return AdJumpDecision.Blocked(AdJumpBlock.CONFLICTING_ENDPOINTS)
-        return AdJumpDecision.Ready(chosen)
+        val selected = active.minBy { priority(it.source) }
+        val sameEndpointLive = active.firstOrNull { it.segment == selected.segment && it.source !in reusableSources }
+        return AdJumpDecision.Ready(sameEndpointLive ?: selected)
     }
 
-    private fun agree(values: List<AdJumpEvidence>): AdJumpEvidence? {
-        val first = values.minByOrNull { it.segment.endMs } ?: return null
-        if (values.any { it.segment.endMs - first.segment.endMs > ContentAdDetector.AUDIO_STEP_MS }) return null
-        // Keep the shorter bound when independently confirmed ends differ by at most one audio step.
-        return values.firstOrNull { it.segment.endMs == first.segment.endMs &&
-            (it.source == AdJumpSource.HLS_REUSE || it.source == AdJumpSource.AUDIO_REUSE) } ?: first
+    private val reusableSources = setOf(AdJumpSource.COPY_REUSE, AdJumpSource.LOCAL_RULE_REUSE,
+        AdJumpSource.HLS_REUSE, AdJumpSource.AUDIO_REUSE, AdJumpSource.SAME_VIDEO)
+
+    private fun priority(source: AdJumpSource): Int = when (source) {
+        AdJumpSource.MANUAL -> 0
+        AdJumpSource.COPY_REUSE -> 1
+        AdJumpSource.LOCAL_RULE_REUSE -> 2
+        AdJumpSource.HLS_REUSE -> 3
+        AdJumpSource.AUDIO_REUSE -> 4
+        AdJumpSource.SAME_VIDEO -> 5
+        AdJumpSource.HLS_COPY, AdJumpSource.LOCAL_RULE_HLS -> 6
+        AdJumpSource.LOCAL_RULE_AUDIO, AdJumpSource.COPY_VERIFIED, AdJumpSource.LOCAL_RULE -> 7
+        AdJumpSource.HLS, AdJumpSource.AUDIO -> 8
+        AdJumpSource.LEGACY -> 9
+        AdJumpSource.COUNTDOWN -> 10
     }
 }

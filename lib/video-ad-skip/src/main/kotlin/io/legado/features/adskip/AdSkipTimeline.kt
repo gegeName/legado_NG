@@ -48,7 +48,7 @@ class AdSkipTimeline(segments: List<AdSegment> = emptyList()) {
     fun automaticOpening(
         opening: AdSegment?, positionMs: Long, detectionEnabled: Boolean, undone: Boolean,
     ): AdSegment? = opening?.takeIf {
-        detectionEnabled && !undone && it.startMs == 0L && positionMs in 0L until (it.endMs - 1_500L) && !isConsumed(it)
+        detectionEnabled && !undone && it.startMs == 0L && positionMs in it.startMs until it.endMs && !isConsumed(it)
     }
 
     /** 只查看覆盖该位置且尚未跳过的段，不消费；用于比较多个跳过来源的终点优先级。 */

@@ -19,6 +19,7 @@ class VideoFrameAdScanner {
     var diagnostics: VideoAdDiagnostics? = null
     private var params = AdDetectionParams.STANDARD
     private var detector = AdFrameTextDetector(params)
+    private val copyDetector = AdCopyDetector()
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     private var previousOcrFailed = false
     private var inFlight = false
@@ -36,6 +37,7 @@ class VideoFrameAdScanner {
         isKnownOpening: ((Long, Set<String>) -> Boolean)? = null,
         canReportDiagnostics: (() -> Boolean)? = null,
         onRuleEvidence: ((Long, List<io.legado.features.adskip.UserAdTextRuleMatch>, Boolean) -> Unit)? = null,
+        onCopySample: ((Long, Boolean) -> Unit)? = null,
     ) {
         sampling = true
         val now = SystemClock.elapsedRealtime()
@@ -75,6 +77,7 @@ class VideoFrameAdScanner {
                 }
                 previousOcrFailed = false
                 val blocks = task.result.adTextBlocks(frameW, frameH)
+                val copySampleMatched = copyDetector.inspectFrame(blocks.flatten(), params.copyMinScore, params.copyRequireStrong) != null
                 var copyMatched = false
                 val copy = if (ticket != null && onCopyAd != null) { range: AdSegment, keys: Set<String> ->
                     copyMatched = true
@@ -83,6 +86,7 @@ class VideoFrameAdScanner {
                 val segment = detector.inspect(
                     positionMs, durationMs, now, blocks, copy, onCopyAdEnd, onCopyAdCancel, isKnownOpening,
                 )
+                onCopySample?.invoke(positionMs, copySampleMatched)
                 scheduleNext(now, positionMs)
                 if (ticket != null) {
                     if (canReportDiagnostics?.invoke() == false) observer.unavailable(ticket, positionMs, "not_observable")
