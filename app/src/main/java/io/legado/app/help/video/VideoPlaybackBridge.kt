@@ -25,6 +25,7 @@ import io.legado.features.adskip.AdJumpBlock
 import io.legado.features.adskip.AdJumpDecision
 import io.legado.features.adskip.AdJumpEvidence
 import io.legado.features.adskip.AdJumpSource
+import io.legado.features.adskip.LocalRuleAdEndpointCache
 import io.legado.features.adskip.AdOpeningAudioProfiles
 import io.legado.features.adskip.AdPlaybackDecision
 import io.legado.features.adskip.AdSharedAdCache
@@ -209,8 +210,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
     /** 跨片源按主体文案匹配，片头结束时间不随首次识别位置后移。 */
     private const val SHARED_AD_PREF_KEY = "ad_shared_ads_v1"
+    private const val LOCAL_RULE_ENDPOINT_PREF_KEY = "local_rule_ad_endpoints_v1"
     private val sharedAdCache by lazy {
         AdSharedAdCache().also { it.load(adPreferences.getString(SHARED_AD_PREF_KEY, null).orEmpty()) }
+    }
+    private val localRuleEndpointCache by lazy {
+        LocalRuleAdEndpointCache().also { it.load(adPreferences.getString(LOCAL_RULE_ENDPOINT_PREF_KEY, null).orEmpty()) }
     }
     /** 当前片源从缓存读出的广告区间，注入时间线实现零检测直接跳过。 */
     private var cachedAdSegments = emptyList<AdSegment>()
@@ -263,6 +268,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var copyRuleConfirmed = false
     private var copyRuleStartMs: Long? = null
     private var copyRuleMisses = 0
+    private var localRuleEndpointKey: String? = null
+    private var lastSkippedLocalRuleEndpointKey: String? = null
     private data class ConfirmedCopy(val segment: AdSegment, val keys: Set<String>, val tail: List<Int>)
     private var confirmedCopy: ConfirmedCopy? = null
     private var sharedAttempted = false
@@ -817,6 +824,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         frameAdScanner.reset()
         resetCopyAd()
         lastSkippedSignature = emptySet()
+        lastSkippedLocalRuleEndpointKey = null
         manualSignature = emptySet()
         lastCopyEvidence = null
         manualAds = emptyList()
@@ -961,6 +969,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         verifiedAudioOpening = null
         persistSkipCache()
         sharedAdCache.clear()
+        localRuleEndpointCache.clear()
+        adPreferences.edit().putString(LOCAL_RULE_ENDPOINT_PREF_KEY, localRuleEndpointCache.serialize()).apply()
         lastCopyEvidence = null
         manualSignature = emptySet()
         persistSharedAdCache()
@@ -1387,8 +1397,10 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     canCaptureAdFrame() && adFrameVisible?.invoke() == true) {
                     val start = matches.minOf { it.startMs }
                     val keys = matches.map { "user-rule:${it.snapshotVersion}:${it.ruleId}" }.toSet()
+                    val endpointKey = LocalRuleAdEndpointCache.signature(matches)
                     copyRuleConfirmed = true
                     copyRuleStartMs = start
+                    localRuleEndpointKey = endpointKey
                     copyRuleMisses = 0
                     copySignatureKeys = keys
                     copyLastTextMs = at
@@ -1403,7 +1415,31 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                         observedHlsOpening = openingSplice
                         if (!adDiagnostics.fastReuseEnabled) confirmedHlsOpening = openingSplice
                     }
-                    if (!maybeSkipAd()) locateCopyEnd(start, ruleConfirmed = true)
+                    if (!maybeSkipAd()) {
+                        val learned = if (adDiagnostics.fastReuseEnabled) endpointKey?.let {
+                            localRuleEndpointCache.find(it, System.currentTimeMillis())
+                        } else null
+                        val target = learned?.let { start + it.offsetMs }
+                        if (target != null && target > manager.currentPosition + 1_000L && target <= manager.duration &&
+                            manager.isPlaying && state.value.detectAds && state.value.adMarkStart == null &&
+                            !skipDecisionBlocked()) {
+                            val segment = AdSegment(start, target)
+                            val endpointDecision = AdPlaybackDecision.evaluate(
+                                manager.currentPosition, manager.duration, reusableAdEvidence(manager.currentPosition),
+                                liveAdEvidence() + AdJumpEvidence(segment, AdJumpSource.LOCAL_RULE_REUSE),
+                            )
+                            if ((endpointDecision as? AdJumpDecision.Ready)?.evidence?.segment == segment) {
+                                skippedSuspicions += segment
+                                adPerformance?.detected("local-rule-endpoint-reuse", 1)
+                                skipAd(segment, manager.currentPosition, remember = true, signature = keys,
+                                    source = AdJumpSource.LOCAL_RULE_REUSE, localRuleKey = endpointKey, localRuleAnchor = start)
+                            } else {
+                                locateCopyEnd(start, ruleConfirmed = true)
+                            }
+                        } else {
+                            locateCopyEnd(start, ruleConfirmed = true)
+                        }
+                    }
                     copyRequest?.observe(mapOf(at to true))
                 }
             },
@@ -1485,7 +1521,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                         skippedSuspicions += segment
                         adPerformance?.detected(if (automatic) "shared-verified" else "copy-end", 1)
                         skipAd(segment, current, remember = true, force = !automatic, signature = copySignatureKeys, tail = tail,
-                            source = if (copyRuleConfirmed) AdJumpSource.LOCAL_RULE else AdJumpSource.COPY_VERIFIED)
+                            source = if (copyRuleConfirmed) AdJumpSource.LOCAL_RULE else AdJumpSource.COPY_VERIFIED,
+                            localRuleKey = localRuleEndpointKey, localRuleAnchor = copyRuleStartMs)
                         return@launch
                     }
                     if (end != null && end.positionMs > copyLastTextMs && current >= end.positionMs - 1_500L) break
@@ -1804,7 +1841,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         if ((chosen.source == AdJumpSource.COPY_VERIFIED || chosen.source == AdJumpSource.LOCAL_RULE) && copy != null) {
             skippedSuspicions += chosen.segment
             adPerformance?.detected(if (chosen.source == AdJumpSource.LOCAL_RULE) "local-rule-verified" else "shared-verified", 1)
-            skipAd(chosen.segment, position, remember = true, signature = copy.keys, tail = copy.tail, source = chosen.source)
+            skipAd(chosen.segment, position, remember = true, signature = copy.keys, tail = copy.tail, source = chosen.source, localRuleKey = localRuleEndpointKey, localRuleAnchor = copyRuleStartMs)
         } else if (chosen.source == AdJumpSource.LOCAL_RULE_AUDIO) {
             skippedSuspicions += chosen.segment
             adPerformance?.detected("local-rule-audio-endpoint", 1)
@@ -1963,7 +2000,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private fun skipAd(
         segment: AdSegment, position: Long, remember: Boolean = false, force: Boolean = false,
         signature: Set<String> = emptySet(), tail: List<Int> = emptyList(), reused: Boolean = false,
-        source: AdJumpSource = AdJumpSource.LEGACY,
+        source: AdJumpSource = AdJumpSource.LEGACY, localRuleKey: String? = null, localRuleAnchor: Long? = null,
     ) {
         if (!state.value.detectAds && !force && !manualAds.any { it == segment }) return
         if (!force && skipDecisionBlocked()) return
@@ -1979,6 +2016,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         observeAdDiagnostics(adDiagnostics)
         adTimeline.consume(start, target)
         lastSkippedSignature = emptySet()
+        lastSkippedLocalRuleEndpointKey = null
         seekTo(target, exact = true, legacyAd = true, adSource = source)
         lastSkippedAudioOpening = usedProfile
         skipSeekTarget = target
@@ -1987,7 +2025,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         mutableState.update { it.copy(canUndoAdSkip = true) }
         if (remember) {
             if (reused) lastSkippedSignature = signature
-            rememberSkipInterval(AdSegment(start, target), position, if (reused) emptySet() else signature, tail)
+            rememberSkipInterval(AdSegment(start, target), position, if (reused) emptySet() else signature, tail, localRuleKey, localRuleAnchor)
         }
         adSkipNotice = scope.launch {
             delay(5_000)
@@ -2000,7 +2038,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
      * 用户确认跳过后把区间写入本地缓存。startMs 取跳转前位置所在段的起点，
      * endMs 取实际跳转终点；下次同一集直接跳过这段，不再做 OCR/预扫。
      */
-    private fun rememberSkipInterval(segment: AdSegment, position: Long, signature: Set<String>, tail: List<Int>) {
+    private fun rememberSkipInterval(segment: AdSegment, position: Long, signature: Set<String>, tail: List<Int>, localRuleKey: String? = null, localRuleAnchor: Long? = null) {
         val now = System.currentTimeMillis()
         if (signature.isNotEmpty() &&
             sharedAdCache.remember(signature, segment, now, tail, verified = true)
@@ -2008,6 +2046,13 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             persistSharedAdCache()
             lastSkippedSignature = signature
             adPerformance?.detected("shared-ad-save", 1)
+        }
+        if (adDiagnostics.fastReuseEnabled && localRuleKey != null && localRuleAnchor != null) {
+            val offset = segment.endMs - localRuleAnchor
+            if (localRuleEndpointCache.remember(localRuleKey, offset, now)) {
+                adPreferences.edit().putString(LOCAL_RULE_ENDPOINT_PREF_KEY, localRuleEndpointCache.serialize()).apply()
+                lastSkippedLocalRuleEndpointKey = localRuleKey
+            }
         }
         val key = currentSkipCacheKey ?: return
         val start = segment.startMs.coerceAtMost(position)
@@ -2039,6 +2084,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             if (sharedAdCache.openingAudio.forget(profile)) persistSharedAdCache()
         }
         verifiedAudioOpening = null
+        lastSkippedLocalRuleEndpointKey?.let { key ->
+            localRuleEndpointCache.forget(key)
+            adPreferences.edit().putString(LOCAL_RULE_ENDPOINT_PREF_KEY, localRuleEndpointCache.serialize()).apply()
+            lastSkippedLocalRuleEndpointKey = null
+        }
         if (lastSkippedSignature.isNotEmpty()) {
             sharedAdCache.forget(lastSkippedSignature)
             persistSharedAdCache()

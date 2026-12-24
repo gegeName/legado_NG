@@ -45,6 +45,7 @@ data class UserAdTextRuleMatch(
     val snapshotVersion: Long,
     val matchedTermIndices: Set<Int> = emptySet(),
     val startMs: Long = positionMs,
+    val matchedTerms: Set<String> = emptySet(),
 )
 
 class UserAdTextRuleFormatException(
@@ -298,7 +299,10 @@ class UserAdTextRuleMatcher {
             val startMs = previousStreak?.startMs ?: positionMs
             next[rule.id] = Streak(region, count, startMs)
             if (count >= rule.minConsecutiveFrames) {
-                results += UserAdTextRuleMatch(rule.id, region, positionMs, count, snapshot.version, allHits, startMs)
+                results += UserAdTextRuleMatch(
+                    rule.id, region, positionMs, count, snapshot.version, allHits, startMs,
+                    allHits.mapNotNullTo(linkedSetOf()) { rule.terms.getOrNull(it) },
+                )
             }
         }
         streaks = next

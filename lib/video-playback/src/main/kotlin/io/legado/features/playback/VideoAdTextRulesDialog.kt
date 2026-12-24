@@ -254,7 +254,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                             ) { Text("导入规则") }
                         },
                     ) {
-                        RuleSupportingText("规则负责确认“这是广告”，不负责猜结束时间。有可用片头切点时直接跳过；没有时继续原有终点定位。")
+                        RuleSupportingText("规则负责确认“这是广告”，不负责猜结束时间。开启快速复用后，可信片头切点或已学习的规则终点可优先复用；没有可靠终点时继续核查。")
                         RuleSourceCard(info)
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                             RuleActionRow("规则列表", "查看、新建、编辑、启停或删除单条规则。", enabled = !busy) {
@@ -262,7 +262,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                             }
                         }
                         RuleToggle(
-                            title = "快速复用广告终点", detail = "复用已确认的广告终点；没有可用终点时继续常规定位。声音模板核验需要开启预扫。",
+                            title = "快速复用广告终点", detail = "复用可信片头切点、已学习的本地规则终点或其他已验证终点；没有时继续常规定位。声音模板核验需要开启预扫。",
                             checked = fastReuse, enabled = !busy, onChange = store::setFastReuse,
                         )
                         RuleToggle(
@@ -648,7 +648,7 @@ private fun RuleFieldGuide(onBack: () -> Unit) {
             "命中后如何跳过",
             "规则命中" to "只确认当前画面符合广告文字条件，不把命中时刻当作广告结束时间。",
             "片头切点" to "若播放源已提供可信的 HLS 片头切点，确认规则后可直接跳到切点；不需要等待完整声音模板。",
-            "没有切点" to "继续原有的终点定位和其他证据核验；找到终点后再跳过。快速复用开启时，也会尝试复用已验证的终点。",
+            "没有切点" to "继续原有的终点定位和其他证据核验；成功核查后可学习终点。快速复用开启时，同一规则下相同的关键词组合（至少两个）再次命中，可在其他视频尝试复用；特征不足或终点冲突时仍会重新核查。",
         )
         RuleSupportingText("应用内编辑不会改动原文件，可用「导出当前规则」备份。「测试规则」只检查文字匹配，不会触发广告跳过。")
     }
