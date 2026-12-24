@@ -8,31 +8,42 @@ enum class AdJumpSource(val label: String) {
 
 data class AdJumpEvidence(val segment: AdSegment, val source: AdJumpSource)
 
+enum class AdJumpBlock { NO_ENDPOINT, CONFLICTING_ENDPOINTS, ENDPOINT_PASSED }
+
+sealed interface AdJumpDecision {
+    data class Ready(val evidence: AdJumpEvidence) : AdJumpDecision
+    data class Blocked(val reason: AdJumpBlock) : AdJumpDecision
+}
+
 /** A conflicting endpoint blocks the new automatic path; no union or extension of ranges. */
 object AdPlaybackDecision {
-    fun select(positionMs: Long, durationMs: Long, evidence: List<AdJumpEvidence>): AdJumpEvidence? {
-        val valid = evidence.filter { it.segment.endMs <= durationMs }
+    fun select(positionMs: Long, durationMs: Long, evidence: List<AdJumpEvidence>): AdJumpEvidence? =
+        (evaluate(positionMs, durationMs, emptyList(), evidence) as? AdJumpDecision.Ready)?.evidence
+
+    fun select(
+        positionMs: Long, durationMs: Long, reusable: List<AdJumpEvidence>, live: List<AdJumpEvidence>,
+    ): AdJumpEvidence? = (evaluate(positionMs, durationMs, reusable, live) as? AdJumpDecision.Ready)?.evidence
+
+    fun evaluate(
+        positionMs: Long, durationMs: Long, reusable: List<AdJumpEvidence>, live: List<AdJumpEvidence>,
+    ): AdJumpDecision {
+        // A same-video entry just learned from a live detector must not mask that detector in the record.
+        val (verified, versioned) = reusable.partition { it.source != AdJumpSource.SAME_VIDEO }
+        val valid = (verified + live + versioned).filter { it.segment.endMs <= durationMs }
         val atPosition = valid.filter { positionMs in it.segment.startMs until it.segment.endMs }
-        atPosition.firstOrNull { it.source == AdJumpSource.MANUAL }?.let { return it }
+        atPosition.firstOrNull { it.source == AdJumpSource.MANUAL }?.let { return AdJumpDecision.Ready(it) }
         val confirmed = atPosition.filter { it.source != AdJumpSource.COUNTDOWN }
         val active = confirmed.ifEmpty { atPosition }
-        val chosen = agree(active) ?: return null
-        // Do not jump to a longer overlapping cut just because playback has passed the shorter bound.
+        if (active.isEmpty()) return AdJumpDecision.Blocked(
+            if (valid.any { positionMs - it.segment.endMs in 0..UserAdTextRuleMatcher.MAX_SAMPLE_GAP_MS }) AdJumpBlock.ENDPOINT_PASSED else AdJumpBlock.NO_ENDPOINT,
+        )
+        val chosen = agree(active) ?: return AdJumpDecision.Blocked(AdJumpBlock.CONFLICTING_ENDPOINTS)
+        // Passing the shorter of two overlapping ranges does not make the longer one trustworthy.
         if (valid.any {
                 it.source != AdJumpSource.COUNTDOWN && it.segment.endMs <= positionMs &&
                     chosen.segment.startMs < it.segment.endMs && it.segment.startMs < chosen.segment.endMs
-            }) return null
-        return chosen
-    }
-
-    /** Reuse is optional; live detection supplies the endpoint on a miss. Contradictions do not fall through. */
-    fun select(
-        positionMs: Long, durationMs: Long, reusable: List<AdJumpEvidence>, live: List<AdJumpEvidence>,
-    ): AdJumpEvidence? {
-        // Prefer independently revalidated reuse at the same bound. A same-video
-        // entry just learned from a live detector should not mask that detector in the record.
-        val (verified, versioned) = reusable.partition { it.source != AdJumpSource.SAME_VIDEO }
-        return select(positionMs, durationMs, verified + live + versioned)
+            }) return AdJumpDecision.Blocked(AdJumpBlock.CONFLICTING_ENDPOINTS)
+        return AdJumpDecision.Ready(chosen)
     }
 
     private fun agree(values: List<AdJumpEvidence>): AdJumpEvidence? {

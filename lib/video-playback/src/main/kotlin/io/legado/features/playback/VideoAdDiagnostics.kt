@@ -9,6 +9,7 @@ import io.legado.features.adskip.AdJumpSource
 import io.legado.features.adskip.AdObservation
 import io.legado.features.adskip.AdSegment
 import io.legado.features.adskip.AdShadowDecisionEngine
+import io.legado.features.adskip.ContentAdDetector
 import io.legado.features.adskip.HlsAdBreaks
 import io.legado.features.adskip.UserAdTextRuleMatch
 import io.legado.features.adskip.UserAdTextRuleMatcher
@@ -114,6 +115,16 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
     fun sawTextAtOpening(): Boolean = openingTextHit?.let { ticket ->
         ticket.session == session && ticket.seekEpoch == seekEpoch && ticket.rules === effectiveRules()
     } == true
+
+    fun endpointChecked(positionMs: Long, status: AdEndpointStatus) {
+        val openingHit = sawTextAtOpening() && positionMs in 0..ContentAdDetector.MAX_AD_MS
+        if (currentHit(positionMs) == null && !openingHit) return
+        records.endpointChecked(positionMs, status, effectiveRules().version)
+    }
+
+    fun endpointLearned(endMs: Long, storage: AdEndpointStorage) = records.endpointLearned(endMs, storage)
+
+    fun clearLearnedEndpoints() = records.clearLearnedEndpoints()
 
     private fun currentHit(positionMs: Long): Hit? = activeHit?.takeIf {
         isCurrent(it.ticket) && positionMs - it.positionMs in 0L..UserAdTextRuleMatcher.MAX_SAMPLE_GAP_MS &&

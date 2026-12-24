@@ -370,12 +370,20 @@ private fun RulePlaybackRecords(
                         snapshot.rules.rules.none { it.enabled } -> "没有启用的规则。"
                         recordState.checkedRulesVersion != snapshot.version ->
                             "还没检查到画面。请开启「自动识别并跳过广告」，保持画面可见并正常播放。"
-                        recordState.events.none { it is AdPlaybackRecord.RuleHit && it.rulesVersion == snapshot.version } ->
-                            "已检查画面，当前规则暂未记录到命中。"
-                        else -> "已检查画面；规则命中见下方记录。"
+                        recordState.events.any { it is AdPlaybackRecord.RuleHit && it.rulesVersion == snapshot.version && it.ruleCount > 0 } ->
+                            "已检查画面；规则命中见下方记录。"
+                        recordState.events.any { it is AdPlaybackRecord.RuleHit && it.rulesVersion == snapshot.version } ->
+                            "已读到部分关键词，但规则尚未确认。"
+                        else -> "已检查画面，当前规则暂未记录到命中。"
                     })
                     if (recordState.events.none { it is AdPlaybackRecord.AdJump }) {
                         RuleSupportingText("本次播放暂无广告跳转记录。")
+                    }
+                    recordState.endpointCheck?.takeIf { fastReuse && it.rulesVersion == snapshot.version }?.let { check ->
+                        RuleSupportingText("${recordTime(check.positionMs)} · ${check.status.label}")
+                    }
+                    recordState.learnedEndpoints.forEach { learned ->
+                        RuleSupportingText("已保存终点 ${recordTime(learned.endMs)} · ${learned.storage.label}")
                     }
                     RuleSupportingText("仅保留本次播放最近 ${VideoAdPlaybackRecords.MAX_RECORDS} 条，不保存 OCR 原文。")
                 }

@@ -62,5 +62,32 @@ class VideoAdPlaybackRecordsTest {
         assertEquals(AdPlaybackRecordState(), records.state.value)
     }
 
+    @Test fun endpointReasonChangesWithoutCreatingAJumpOrUpdatingEveryTick() {
+        val records = VideoAdPlaybackRecords()
+        records.endpointChecked(1_200, AdEndpointStatus.WAITING, 3)
+        records.endpointChecked(1_800, AdEndpointStatus.WAITING, 3)
+        assertEquals(AdEndpointCheck(1_200, AdEndpointStatus.WAITING, 3), records.state.value.endpointCheck)
+        records.endpointChecked(2_100, AdEndpointStatus.CONFLICT, 3)
+        assertEquals(AdEndpointCheck(2_100, AdEndpointStatus.CONFLICT, 3), records.state.value.endpointCheck)
+        assertTrue(records.state.value.events.isEmpty())
+        records.seekRequested(2_100, 0, isAd = false, nowMs = 4)
+        assertEquals(null, records.state.value.endpointCheck)
+    }
+
+    @Test fun savedEndpointDoesNotImplyAJumpAndIsScopedToCurrentPlayback() {
+        val records = VideoAdPlaybackRecords()
+        records.endpointLearned(22_500, AdEndpointStorage.OPENING_AUDIO)
+        records.endpointLearned(22_500, AdEndpointStorage.OPENING_AUDIO)
+        records.endpointLearned(22_500, AdEndpointStorage.MEDIA_VERSION)
+        assertEquals(listOf(AdEndpointStorage.MEDIA_VERSION, AdEndpointStorage.OPENING_AUDIO),
+            records.state.value.learnedEndpoints.map { it.storage })
+        assertTrue(records.state.value.events.isEmpty())
+        records.clearLearnedEndpoints()
+        assertTrue(records.state.value.learnedEndpoints.isEmpty())
+        records.endpointLearned(22_500, AdEndpointStorage.OPENING_AUDIO)
+        records.newMedia()
+        assertEquals(AdPlaybackRecordState(), records.state.value)
+    }
+
     private fun VideoAdPlaybackRecords.jump() = state.value.events.first() as AdPlaybackRecord.AdJump
 }

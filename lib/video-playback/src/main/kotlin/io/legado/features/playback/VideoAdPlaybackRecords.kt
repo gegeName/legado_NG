@@ -6,6 +6,20 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class AdJumpStatus { REQUESTED, REACHED, UNCONFIRMED, INTERRUPTED }
 
+enum class AdEndpointStatus(val label: String) {
+    WAITING("没有可用终点，继续常规检测"),
+    CONFLICT("检测到的终点不一致，未自动跳转"),
+    PASSED("发现终点时，播放已过该位置，未自动跳转"),
+    CONSUMED("本次播放已经处理过这个区间，未重复跳转"),
+}
+
+enum class AdEndpointStorage(val label: String) {
+    MEDIA_VERSION("同一视频版本"), HLS_SPLICE("已验证的片头片单"), OPENING_AUDIO("片头头尾声音特征"),
+}
+
+internal data class AdEndpointCheck(val positionMs: Long, val status: AdEndpointStatus, val rulesVersion: Long)
+internal data class AdLearnedEndpoint(val endMs: Long, val storage: AdEndpointStorage)
+
 internal data class AdRuleCoverage(
     val name: String, val matchedTerms: List<String>, val totalTerms: Int, val confirmed: Boolean,
 )
@@ -29,6 +43,8 @@ internal sealed interface AdPlaybackRecord {
 internal data class AdPlaybackRecordState(
     val events: List<AdPlaybackRecord> = emptyList(),
     val checkedRulesVersion: Long? = null,
+    val endpointCheck: AdEndpointCheck? = null,
+    val learnedEndpoints: List<AdLearnedEndpoint> = emptyList(),
 )
 
 internal class VideoAdPlaybackRecords {
@@ -56,10 +72,30 @@ internal class VideoAdPlaybackRecords {
         append(AdPlaybackRecord.RuleHit(nextId++, positionMs, names.toList(), count, version, enabledRuleCount, coverage))
     }
 
+    fun endpointChecked(positionMs: Long, status: AdEndpointStatus, rulesVersion: Long) {
+        val current = state.value
+        if (current.endpointCheck?.let { it.status == status && it.rulesVersion == rulesVersion } == true) return
+        mutableState.value = current.copy(endpointCheck = AdEndpointCheck(positionMs, status, rulesVersion))
+    }
+
+    fun endpointLearned(endMs: Long, storage: AdEndpointStorage) {
+        val current = state.value
+        val learned = AdLearnedEndpoint(endMs, storage)
+        if (learned in current.learnedEndpoints) return
+        mutableState.value = current.copy(learnedEndpoints = listOf(learned) + current.learnedEndpoints.take(2))
+    }
+
+    fun clearLearnedEndpoints() {
+        val current = state.value
+        if (current.learnedEndpoints.isNotEmpty()) mutableState.value = current.copy(learnedEndpoints = emptyList())
+    }
+
     fun seekRequested(
         fromMs: Long, targetMs: Long, isAd: Boolean, nowMs: Long, source: AdJumpSource = AdJumpSource.LEGACY,
     ) {
         if (expire(nowMs)) finish(AdJumpStatus.INTERRUPTED)
+        val current = state.value
+        if (current.endpointCheck != null) mutableState.value = current.copy(endpointCheck = null)
         if (!isAd) return
         val record = AdPlaybackRecord.AdJump(nextId++, fromMs, targetMs, source = source)
         pending = Pending(nowMs, record)

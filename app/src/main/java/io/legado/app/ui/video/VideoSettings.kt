@@ -105,7 +105,7 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
                         context.toastOnUi("检测灵敏度：${sensitivityLabels[next]}")
                     }
                     VideoSettingsDivider()
-                    VideoSettingsValueRow("本地广告文字规则", "管理", "导入、编辑后重载并测试，仅用于诊断") {
+                    VideoSettingsValueRow("本地广告文字规则", "管理", "管理匹配规则、快速复用和播放记录") {
                         adRules = true
                     }
                     VideoSettingsDivider()

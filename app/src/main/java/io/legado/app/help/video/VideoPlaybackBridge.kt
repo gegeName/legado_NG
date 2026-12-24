@@ -21,6 +21,8 @@ import io.legado.app.integration.video.NgVideoBridge
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.features.adapter.VideoFeatures
 import io.legado.features.adskip.AdDetectionParams
+import io.legado.features.adskip.AdJumpBlock
+import io.legado.features.adskip.AdJumpDecision
 import io.legado.features.adskip.AdJumpEvidence
 import io.legado.features.adskip.AdJumpSource
 import io.legado.features.adskip.AdOpeningAudioProfiles
@@ -37,6 +39,9 @@ import io.legado.features.adskip.mergeAdSegments
 import io.legado.features.preload.AdPreviewPolicy
 import io.legado.features.preload.PlaybackLoadingGate
 import io.legado.features.playback.AdAudioTemplates
+import io.legado.features.playback.AdEndpointStatus
+import io.legado.features.playback.AdEndpointStorage
+import io.legado.features.playback.HlsAdDetection
 import io.legado.features.playback.ScrubPreviewPlayer
 import io.legado.features.playback.VideoAdDiagnostics
 import io.legado.features.playback.VideoAdPerformance
@@ -46,7 +51,6 @@ import io.legado.features.playback.VideoFrameAdScanner
 import io.legado.features.playback.VideoFramePreview
 import io.legado.features.playback.VideoOutputLease
 import io.legado.features.playback.VideoPlaybackTarget
-import io.legado.features.playback.detectAds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -271,6 +275,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var lastSkippedAudioOpening: AdOpeningAudioProfiles.Profile? = null
     private var openingTailAttempted = false
     private var openingCheckAt = 0L
+    private var openingLearningChecked = false
     private val adDiagnostics = VideoAdDiagnostics.create(appCtx)
     private val frameAdScanner = VideoFrameAdScanner().also {
         it.diagnostics = adDiagnostics
@@ -580,6 +585,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                 validateAdPreviewIdentity()
                 adDiagnostics.observeSeekProgress(manager.currentPosition, manager.isPlaying && !state.value.buffering)
                 observeAdDiagnostics(adDiagnostics)
+                learnOpeningAfterText()
                 if (!maybeSkipAd()) {
                     inspectAdFrame()
                     inspectPlaybackSamples()
@@ -686,6 +692,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         position: Long, exact: Boolean, legacyAd: Boolean = false, adSource: AdJumpSource = AdJumpSource.LEGACY,
     ) {
         verifiedAudioOpening = null
+        openingLearningChecked = false
         framePreview.stopPrefetch()
         interruptBackgroundVideo(cancelLearning = adLearningScanning)
         frameAdScanner.reset()
@@ -871,7 +878,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         updateHlsAds(cached ?: HlsAdBreaks())
         if (snapshot != null && cached == null) {
             hlsAdJob = scope.launch {
-                val result = withContext(Dispatchers.Default) { snapshot.detectAds() }
+                val result: HlsAdBreaks = withContext(Dispatchers.Default) { HlsAdDetection.detect(snapshot) }
                 if (manager.adSession !== session || hlsAdPlaylist !== snapshot) return@launch
                 if (hlsAdResults.size == 4) hlsAdResults.remove(hlsAdResults.keys.first())
                 hlsAdResults[snapshot] = result
@@ -945,6 +952,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         adLearningJob?.cancel()
         adTemplates.clear()
         adSkipCache.clear()
+        adDiagnostics.clearLearnedEndpoints()
         confirmedHlsOpening = null
         observedHlsOpening = null
         verifiedAudioOpening = null
@@ -965,6 +973,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         previewJob?.cancel()
         previewIdentity = null
         if (resetOpening) {
+            openingLearningChecked = false
             openingAudioScanned = false
             openingAudioRetryAt = 0L
         }
@@ -1041,40 +1050,58 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
 
     private fun rememberSplice(splice: HlsOpeningSplice, now: Long) {
-        if (adSkipCache.rememberExact(verifiedSpliceKey(splice.cacheKey), splice.segment, now)) persistSkipCache()
+        if (adSkipCache.rememberExact(verifiedSpliceKey(splice.cacheKey), splice.segment, now)) {
+            persistSkipCache()
+            adDiagnostics.endpointLearned(splice.segment.endMs, AdEndpointStorage.HLS_SPLICE)
+        }
     }
 
     private fun rememberVersionedSegments(segments: List<AdSegment>) {
         if (contentSkipUndone || segments.isEmpty()) return
         val key = versionedSkipCacheKey() ?: return
         val now = System.currentTimeMillis()
-        var changed = false
-        segments.forEach { if (adSkipCache.rememberExact(key, it, now)) changed = true }
-        if (changed) persistSkipCache()
+        val saved = segments.filter { adSkipCache.rememberExact(key, it, now) }
+        if (saved.isEmpty()) return
+        persistSkipCache()
+        saved.forEach { adDiagnostics.endpointLearned(it.endMs, AdEndpointStorage.MEDIA_VERSION) }
     }
 
     private fun rememberVerifiedAudioMatches(matches: List<AdSegment>, audio: Map<Long, Int>) {
         if (contentSkipUndone) return
+        rememberVersionedSegments(matches.filter { it.endMs < manager.duration })
+        rememberOpeningFromAudio(matches, audio)
+    }
+
+    private fun rememberOpeningFromAudio(matches: List<AdSegment>, audio: Map<Long, Int>) {
+        val openingMatches = (previewMatches + playbackMatches + matches).filter {
+            it.startMs <= ContentAdDetector.AUDIO_STEP_MS && it.endMs < manager.duration
+        }
+        val openingEnd = openingMatches.map(AdSegment::endMs).distinct().singleOrNull() ?: return
         val splice = detectedAds.openingSplice?.takeIf { it.segment.endMs < manager.duration }
         val now = System.currentTimeMillis()
-        val bounded = matches.filter { it.endMs < manager.duration }
-        rememberVersionedSegments(bounded)
-        val openingMatches = bounded.filter { it.startMs <= ContentAdDetector.AUDIO_STEP_MS }
         if (sharedAdCache.openingAudio.rememberDetectedOpening(openingMatches, audio, now,
                 adDiagnostics.sawTextAtOpening(), splice)) {
             persistSharedAdCache()
+            adDiagnostics.endpointLearned(splice?.segment?.endMs ?: openingEnd, AdEndpointStorage.OPENING_AUDIO)
             adPerformance?.detected("opening-profile-save", 1)
         }
-        val openingEnd = openingMatches.filter { it.startMs <= ContentAdDetector.AUDIO_STEP_MS }
-            .map(AdSegment::endMs).distinct().singleOrNull()
-        if (splice != null && openingEnd != null &&
-            kotlin.math.abs(openingEnd - splice.segment.endMs) <= ContentAdDetector.AUDIO_STEP_MS &&
+        if (splice != null && kotlin.math.abs(openingEnd - splice.segment.endMs) <= ContentAdDetector.AUDIO_STEP_MS &&
             verifiedOpeningSplice(now) != splice) rememberSplice(splice, now)
     }
 
-    private fun collectAudioMatches(matches: List<AdSegment>): List<AdSegment> =
-        if (adDiagnostics.fastReuseEnabled) matches.distinct().takeLast(32)
-        else mergeAdSegments(matches).takeLast(32)
+    private fun learnOpeningAfterText() {
+        if (openingLearningChecked || contentSkipUndone || !state.value.previewAds || !state.value.detectAds ||
+            !adDiagnostics.sawTextAtOpening()) return
+        val scanned = if (previewIdentity != null && previewIdentity == manager.adPreviewMedia()?.identity) {
+            previewAudio
+        } else emptyMap()
+        if (scanned.isEmpty() && playbackMatches.isEmpty()) return
+        if ((previewMatches + playbackMatches).none { it.startMs <= ContentAdDetector.AUDIO_STEP_MS }) return
+        openingLearningChecked = true
+        rememberOpeningFromAudio(emptyList(), scanned + manager.adAudioSnapshot()?.second.orEmpty())
+    }
+
+    private fun collectAudioMatches(matches: List<AdSegment>): List<AdSegment> = matches.distinct().takeLast(32)
 
     private fun canStartOpeningTailScan(): Boolean = !pendingCopySkip && !adScanBusy &&
         !NgVideoPreload.hasBackgroundWork && cacheFillJob?.isCompleted != false
@@ -1706,12 +1733,26 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
 
     private fun tryVerifiedAdJump(position: Long): Boolean {
-        val chosen = AdPlaybackDecision.select(position, manager.duration,
+        val decision = AdPlaybackDecision.evaluate(position, manager.duration,
             reusableAdEvidence(position).filterNot { adTimeline.isConsumed(it.segment) },
             liveAdEvidence(),
-        ) ?: return false
+        )
+        val chosen = when (decision) {
+            is AdJumpDecision.Ready -> decision.evidence
+            is AdJumpDecision.Blocked -> {
+                adDiagnostics.endpointChecked(position, when (decision.reason) {
+                    AdJumpBlock.NO_ENDPOINT -> AdEndpointStatus.WAITING
+                    AdJumpBlock.CONFLICTING_ENDPOINTS -> AdEndpointStatus.CONFLICT
+                    AdJumpBlock.ENDPOINT_PASSED -> AdEndpointStatus.PASSED
+                })
+                return false
+            }
+        }
         val copy = confirmedCopy
-        if (adTimeline.isConsumed(chosen.segment)) return false
+        if (adTimeline.isConsumed(chosen.segment)) {
+            adDiagnostics.endpointChecked(position, AdEndpointStatus.CONSUMED)
+            return false
+        }
         val spliceUsed = when (chosen.source) {
             AdJumpSource.HLS_REUSE -> verifiedOpeningSplice()
             AdJumpSource.HLS_COPY -> observedHlsOpening
@@ -1933,6 +1974,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     fun undoAdSkip() {
         val position = adSkipUndo ?: return
+        adDiagnostics.clearLearnedEndpoints()
         skipSeekTarget = null
         var changed = false
         lastSkippedHlsOpeningKey?.let { key ->
