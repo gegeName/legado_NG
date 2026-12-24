@@ -26,7 +26,6 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,7 +59,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -462,7 +460,7 @@ private fun RuleList(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f)) {
                                 Text(rule.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                RuleSupportingText("${rule.id} · ${if (rule.enabled) "已启用" else "已停用"}")
+                                RuleSupportingText("${rule.id} · ${if (rule.enabled) "已启用" else "已停用"} · 连续 ${rule.minConsecutiveFrames} 帧")
                             }
                             Switch(
                                 checked = rule.enabled,
@@ -502,10 +500,8 @@ private fun RuleEditor(
     var exclude by remember(original) { mutableStateOf(oldExclude) }
     var mode by remember(original) { mutableStateOf(original?.mode ?: UserAdTextMatchMode.ANY) }
     var scope by remember(original) { mutableStateOf(original?.scope ?: UserAdTextScope.CENTER) }
-    var frames by remember(original) { mutableStateOf((original?.minConsecutiveFrames ?: 2).toString()) }
     var enabled by remember(original) { mutableStateOf(original?.enabled ?: true) }
-    val frameCount = frames.toIntOrNull()
-    val validFrames = frameCount != null && frameCount in 2..5
+    var minConsecutiveFrames by remember(original) { mutableStateOf(original?.minConsecutiveFrames ?: 1) }
 
     RuleDialogContent(title = if (original == null) "新建规则" else "编辑规则", notice = notice, actions = {
         OutlinedButton(onCancel, Modifier.weight(1f), enabled = !busy) { Text("取消") }
@@ -516,11 +512,11 @@ private fun RuleEditor(
                     id.trim(), name.trim(), enabled, mode,
                     if (original != null && terms == oldTerms) original.terms else terms.lines().map(String::trim).filter(String::isNotEmpty),
                     if (original != null && exclude == oldExclude) original.exclude else exclude.lines().map(String::trim).filter(String::isNotEmpty),
-                    scope, checkNotNull(frameCount),
+                    scope, minConsecutiveFrames,
                 ))
             },
             modifier = Modifier.weight(1f),
-            enabled = !busy && validFrames && name.isNotBlank() && id.isNotBlank() && terms.isNotBlank(),
+            enabled = !busy && name.isNotBlank() && id.isNotBlank() && terms.isNotBlank(),
         ) { Text("保存") }
     }) {
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy,
@@ -546,6 +542,16 @@ private fun RuleEditor(
                 label = { Text("过半关键词（可跨文字块）") }, enabled = !busy)
         }
         Column {
+            RuleSupportingText("连续确认帧数")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                (1..5).forEach { frames ->
+                    FilterChip(minConsecutiveFrames == frames, { minConsecutiveFrames = frames },
+                        label = { Text("${frames}帧") }, enabled = !busy)
+                }
+            }
+            RuleSupportingText("连续命中所选帧数后才确认广告；任一帧未命中会重新计数。帧数越多越稳，但确认越慢。")
+        }
+        Column {
             RuleSupportingText("画面范围")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(scope == UserAdTextScope.CENTER, { scope = UserAdTextScope.CENTER },
@@ -554,10 +560,7 @@ private fun RuleEditor(
                     label = { Text("不限位置") }, enabled = !busy)
             }
         }
-        OutlinedTextField(frames, { frames = it }, Modifier.fillMaxWidth(), enabled = !busy,
-            label = { Text("连续采样次数") }, singleLine = true, isError = !validFrames,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            supportingText = { Text("请输入 2 到 5；次数越多越谨慎。") })
+
         RuleToggle("启用此规则", "停用后仍保留在列表中。", enabled, enabled = !busy) { enabled = it }
     }
 }
@@ -635,11 +638,11 @@ private fun RuleFieldGuide(onBack: () -> Unit) {
         RuleFieldSection(
             "匹配条件",
             "match" to "把下面的 mode、terms 和 exclude 放在同一个对象里。",
-            "match.mode" to "填 \"ANY\"：任一词命中；填 \"ALL\"：所有词都要在同一个 OCR 文字块内命中；填 \"MAJORITY\"：同一帧指定范围内超过一半关键词命中，可跨文字块。",
+            "match.mode" to "填 \"ANY\"：任一词命中；填 \"ALL\"：所有词都要在同一个 OCR 文字块内命中；填 \"MAJORITY\"：同一帧指定范围内达到或超过一半关键词命中，可跨文字块。",
             "match.terms" to "要找的文字，如 [\"下载某某客户端\"]。填 1–${UserAdTextRuleParser.MAX_TERMS} 个短语，每个最多 ${UserAdTextRuleParser.MAX_TERM_LENGTH} 个字符。按字面包含匹配，不支持正则。",
             "match.exclude" to "任一词/全部词按块排除；过半模式在检查范围内出现排除词就否决该帧。没有排除词填 []，最多 ${UserAdTextRuleParser.MAX_TERMS} 个，每个最多 ${UserAdTextRuleParser.MAX_TERM_LENGTH} 个字符。",
             "scope" to "填 \"CENTER\" 只匹配画面中央的文字，填 \"ANY\" 不限位置。建议先用 CENTER，减少角标和字幕误命中。",
-            "minConsecutiveFrames" to "填 2 到 5 的整数。播放时，同一区域要连续命中指定次数；建议先用 2，次数越多越谨慎。",
+            "minConsecutiveFrames" to "连续命中多少个不同 OCR 采样帧后才确认广告，范围 1–5。每帧必须满足本规则的匹配词条件；未命中会从 0 重新计数。",
         )
         RuleSupportingText("在应用内编辑不会改动原文件，可用「导出当前规则」备份。用「测试规则」可以检查单次命中，不会触发广告跳过。")
     }
@@ -688,7 +691,7 @@ private fun RuleTester(rules: List<UserAdTextRule>, onBack: () -> Unit) {
                     results = rules.map { rule ->
                         val result = UserAdTextRuleMatcher.test(rule, input, center)
                         val detail = when (result) {
-                            UserAdTextTestResult.MATCH -> "播放时还需连续 ${rule.minConsecutiveFrames} 次采样命中。"
+                            UserAdTextTestResult.MATCH -> "当前文字满足单帧条件；播放时还需连续命中 ${rule.minConsecutiveFrames} 帧才确认广告。"
                             UserAdTextTestResult.DISABLED -> "此规则已停用。"
                             UserAdTextTestResult.OUTSIDE_SCOPE -> "文字不在规则要求的中央范围。"
                             UserAdTextTestResult.EXCLUDED -> "同一块文字包含排除词。"

@@ -260,6 +260,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private var copyLowerBound: Long? = null
     private var copySkipWatchdog: Job? = null
     private var copyRequest: CopyAdLocator? = null
+    private var copyRuleConfirmed = false
+    private var copyRuleStartMs: Long? = null
+    private var copyRuleMisses = 0
     private data class ConfirmedCopy(val segment: AdSegment, val keys: Set<String>, val tail: List<Int>)
     private var confirmedCopy: ConfirmedCopy? = null
     private var sharedAttempted = false
@@ -591,11 +594,11 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     inspectPlaybackSamples()
                     inspectVerifiedOpening(canStartBackground && canStartOpeningTailScan())
                     if (canStartBackground && adDiagnostics.hasFreshRuleCandidate(manager.currentPosition) &&
-                        canObserveAdFrame() && state.value.previewAds && !pendingCopySkip && !adScanBusy &&
+                        canObserveAdFrame() && state.value.previewAds && !adScanBusy &&
                         !NgVideoPreload.hasBackgroundWork) {
                         inspectOpeningAudio()
                     }
-                    if (!pendingCopySkip && !adScanBusy && !NgVideoPreload.hasBackgroundWork) {
+                    if (!adScanBusy && !NgVideoPreload.hasBackgroundWork) {
                         if (canPreload && cacheFillJob?.isCompleted != false) {
                             NgVideoPreload.update()
                         }
@@ -1103,7 +1106,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     private fun collectAudioMatches(matches: List<AdSegment>): List<AdSegment> = matches.distinct().takeLast(32)
 
-    private fun canStartOpeningTailScan(): Boolean = !pendingCopySkip && !adScanBusy &&
+    private fun canStartOpeningTailScan(): Boolean = !adScanBusy &&
         !NgVideoPreload.hasBackgroundWork && cacheFillJob?.isCompleted != false
 
     private fun inspectVerifiedOpening(allowScan: Boolean) {
@@ -1129,16 +1132,19 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         if (media.cachedWindow(window, window.endMs - window.startMs) != window) return
         val session = manager.adSession ?: return
         openingTailAttempted = true
-        fun stillEligible() = manager.adSession === session && manager.adPreviewMedia()?.identity == media.identity &&
-            canObserveAdFrame() && state.value.previewAds && !contentSkipUndone && !state.value.adSkipPending &&
-            adDiagnostics.hasFreshRuleCandidate(manager.currentPosition) &&
-            manager.currentPosition in 0L until (first.endMs - AdOpeningAudioProfiles.MIN_REMAINING_MS) &&
-            matchesKnownOpeningEnd(first)
+        fun stillEligible(requireRemainingHeadroom: Boolean): Boolean {
+            val currentPosition = manager.currentPosition
+            return manager.adSession === session && manager.adPreviewMedia()?.identity == media.identity &&
+                canObserveAdFrame() && state.value.previewAds && !contentSkipUndone && !state.value.adSkipPending &&
+                adDiagnostics.hasFreshRuleCandidate(currentPosition) && currentPosition < first.endMs &&
+                (!requireRemainingHeadroom || currentPosition <= first.endMs - AdOpeningAudioProfiles.MIN_REMAINING_MS) &&
+                matchesKnownOpeningEnd(first)
+        }
         val verification = scope.launch(start = CoroutineStart.LAZY) {
-            if (!stillEligible() || pendingCopySkip || !canStartBackgroundVideo() ||
+            if (!stillEligible(requireRemainingHeadroom = true) || (pendingCopySkip && !copyRuleConfirmed) || !canStartBackgroundVideo() ||
                 media.cachedWindow(window, window.endMs - window.startMs) != window) return@launch
             val result = adPreview.verifyCachedOpeningTail(media, window) ?: return@launch
-            if (!isActive || !stillEligible()) return@launch
+            if (!isActive || !stillEligible(requireRemainingHeadroom = false)) return@launch
             verifiedAudioOpening = profiles.confirmed(candidates.filter(profiles::contains), samples + result.audio)
             if (verifiedAudioOpening != null) maybeSkipAd()
         }
@@ -1150,7 +1156,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         detectedAds.openingSplice?.let { it.segment.endMs == profile.endMs } != false
 
     private fun inspectUpcomingAds() {
-        if (pendingCopySkip || !state.value.previewAds || !canInspectAdFrame() || adScanBusy || adFrameVisible?.invoke() != true) return
+        if (!state.value.previewAds || !canInspectAdFrame() || adScanBusy || adFrameVisible?.invoke() != true) return
         if (inspectOpeningAudio()) return
         val now = SystemClock.elapsedRealtime()
         if (now < previewNextAttempt) return
@@ -1389,6 +1395,34 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             },
             onCopyAdCancel = { resetCopyAd() },
             canReportDiagnostics = ::canObserveAdFrame,
+            onRuleEvidence = { at, matches, _ ->
+                val confirmedRuleVisible = matches.isNotEmpty()
+                val request = copyRequest
+                if (request != null && copyRuleConfirmed) {
+                    val ruleStillActive = if (confirmedRuleVisible) {
+                        copyRuleMisses = 0
+                        copyLastTextMs = maxOf(copyLastTextMs, at)
+                        true
+                    } else {
+                        copyRuleMisses++
+                        copyRuleMisses <= 2
+                    }
+                    request.observe(mapOf(at to ruleStillActive))
+                } else if (confirmedRuleVisible && request == null && state.value.previewAds && !contentSkipUndone &&
+                    canCaptureAdFrame() && adFrameVisible?.invoke() == true) {
+                    val start = matches.minOf { it.startMs }
+                    val keys = matches.map { "user-rule:${it.snapshotVersion}:${it.ruleId}" }.toSet()
+                    copyRuleConfirmed = true
+                    copyRuleStartMs = start
+                    copyRuleMisses = 0
+                    copySignatureKeys = keys
+                    copyLastTextMs = at
+                    copySuspicions = listOf(AdSegment(start, maxOf(start + 1L, at + 1L)))
+                    lastCopyEvidence = copySuspicions.first() to keys
+                    locateCopyEnd(start, ruleConfirmed = true)
+                    copyRequest?.observe(mapOf(at to true))
+                }
+            },
             isKnownOpening = { at, keys ->
                 val shared = sharedAdCache.findMatch(keys, System.currentTimeMillis())
                 shared?.reusableOpening == true && shared.durationMs - at > 1_500L
@@ -1396,7 +1430,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         )
     }
 
-    private fun locateCopyEnd(startMs: Long, automaticMatch: AdSharedAdCache.LengthMatch? = null) {
+    private fun locateCopyEnd(
+        startMs: Long, automaticMatch: AdSharedAdCache.LengthMatch? = null, ruleConfirmed: Boolean = false,
+    ) {
         if (!state.value.previewAds) return
         val nowMs = SystemClock.elapsedRealtime()
         val shared = automaticMatch ?: sharedAdCache.findMatch(copySignatureKeys, System.currentTimeMillis())
@@ -1420,10 +1456,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         val session = manager.adSession
         val identity = manager.adPreviewMedia()?.identity ?: return
         copyRequest = request
-        mutableState.update { it.copy(adSkipPending = automaticMatch == null) }
-        stopCacheFill()
-        previewJob?.cancel()
-        NgVideoPreload.suspendBackground()
+        mutableState.update { it.copy(adSkipPending = automaticMatch == null && !ruleConfirmed) }
+        if (!ruleConfirmed) {
+            stopCacheFill()
+            previewJob?.cancel()
+            NgVideoPreload.suspendBackground()
+        }
         copySkipWatchdog = scope.launch {
             try {
                 while (isActive && copyRequest === request && manager.adSession === session &&
@@ -1439,8 +1477,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     val audio = (if (usePreview) previewAudio else emptyMap()) + manager.adAudioSnapshot()?.second.orEmpty()
                     val revision = request.revision
                     val automatic = !state.value.adSkipPending
+                    val ruleConfirmed = copyRuleConfirmed
                     val end = withContext(Dispatchers.Default) {
-                        request.locateEvidence(pictures, audio, lastTextMs, lowerBound, automatic)
+                        request.locateEvidence(pictures, audio, lastTextMs, lowerBound, automatic, ruleConfirmed)
                     }
                     if (request !== copyRequest || manager.adSession !== session || manager.adPreviewMedia()?.identity != identity) break
                     if (lowerBound != copyLowerBound || revision != request.revision || automatic != !state.value.adSkipPending) continue
@@ -1461,7 +1500,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                         }
                         skippedSuspicions += segment
                         adPerformance?.detected(if (automatic) "shared-verified" else "copy-end", 1)
-                        skipAd(segment, current, remember = true, force = !automatic, signature = copySignatureKeys, tail = tail)
+                        skipAd(segment, current, remember = true, force = !automatic, signature = copySignatureKeys, tail = tail,
+                            source = if (copyRuleConfirmed) AdJumpSource.LOCAL_RULE else AdJumpSource.COPY_VERIFIED)
                         return@launch
                     }
                     if (end != null && end.positionMs > copyLastTextMs && current >= end.positionMs - 1_500L) break
@@ -1513,6 +1553,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         clearPendingCopySkip()
         copyLowerBound = null
         copyLastTextMs = 0L
+        copyRuleConfirmed = false
+        copyRuleStartMs = null
+        copyRuleMisses = 0
         sharedAttempted = false
         copyGuard = null
         confirmedCopy = null
@@ -1706,13 +1749,21 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         return false
     }
 
+    private fun matchesLocalRuleAudio(position: Long, segment: AdSegment): Boolean {
+        val ruleStart = copyRuleStartMs ?: return false
+        return copyRequest != null && copyRuleConfirmed && copyRuleMisses <= 2 &&
+            AdPlaybackDecision.localRuleMatchesAudio(position, ruleStart, copyLastTextMs, segment)
+    }
     private fun liveAdEvidence(): List<AdJumpEvidence> = buildList {
         detectedAds.confirmed.forEach { add(AdJumpEvidence(it, AdJumpSource.HLS)) }
         if (!contentSkipUndone) {
             observedHlsOpening?.segment?.let { add(AdJumpEvidence(it, AdJumpSource.HLS_COPY)) }
-            (previewMatches + playbackMatches).forEach { add(AdJumpEvidence(it, AdJumpSource.AUDIO)) }
+            (previewMatches + playbackMatches).forEach { segment ->
+                add(AdJumpEvidence(segment, if (matchesLocalRuleAudio(manager.currentPosition, segment))
+                    AdJumpSource.LOCAL_RULE_AUDIO else AdJumpSource.AUDIO))
+            }
             confirmedCopy?.takeIf { state.value.previewAds }?.let {
-                add(AdJumpEvidence(it.segment, AdJumpSource.COPY_VERIFIED))
+                add(AdJumpEvidence(it.segment, if (it.keys.any { key -> key.startsWith("user-rule:") }) AdJumpSource.LOCAL_RULE else AdJumpSource.COPY_VERIFIED))
             }
         }
         frameAds.forEach { if (allowsCopyJump(it)) add(AdJumpEvidence(it, AdJumpSource.COUNTDOWN)) }
@@ -1728,7 +1779,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         verifiedAudioOpening?.takeIf {
             state.value.previewAds && canObserveAdFrame() && adDiagnostics.hasFreshRuleCandidate(position) &&
-                matchesKnownOpeningEnd(it) && position in 0L until (it.endMs - AdOpeningAudioProfiles.MIN_REMAINING_MS)
+                matchesKnownOpeningEnd(it) && position < it.endMs
         }?.let { add(AdJumpEvidence(it.segment, AdJumpSource.AUDIO_REUSE)) }
     }
 
@@ -1763,10 +1814,15 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         if (chosen.source == AdJumpSource.HLS || chosen.source == AdJumpSource.HLS_COPY) {
             rememberVersionedSegments(listOf(chosen.segment))
         }
-        if (chosen.source == AdJumpSource.COPY_VERIFIED && copy != null) {
+        if ((chosen.source == AdJumpSource.COPY_VERIFIED || chosen.source == AdJumpSource.LOCAL_RULE) && copy != null) {
             skippedSuspicions += chosen.segment
-            adPerformance?.detected("shared-verified", 1)
+            adPerformance?.detected(if (chosen.source == AdJumpSource.LOCAL_RULE) "local-rule-verified" else "shared-verified", 1)
             skipAd(chosen.segment, position, remember = true, signature = copy.keys, tail = copy.tail, source = chosen.source)
+        } else if (chosen.source == AdJumpSource.LOCAL_RULE_AUDIO) {
+            skippedSuspicions += chosen.segment
+            adPerformance?.detected("local-rule-audio-endpoint", 1)
+            // Learn only for this media version; a generic user rule may match ads of different lengths.
+            skipAd(chosen.segment, position, remember = true, source = chosen.source)
         } else {
             skipAd(chosen.segment, position, source = chosen.source)
         }
@@ -1784,6 +1840,12 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             if (live) rememberVersionedSegments(listOf(hlsSegment))
             skipAd(hlsSegment, position, source = if (live) AdJumpSource.HLS_COPY else AdJumpSource.HLS_REUSE)
             lastSkippedHlsOpeningKey = hlsOpening.cacheKey
+            return true
+        }
+        val ruleAudio = (previewMatches + playbackMatches).firstOrNull { matchesLocalRuleAudio(position, it) }
+        if (ruleAudio != null) {
+            adPerformance?.detected("local-rule-audio-endpoint", 1)
+            skipAd(ruleAudio, position, remember = true, source = AdJumpSource.LOCAL_RULE_AUDIO)
             return true
         }
         val opening = adTimeline.automaticOpening(reusableOpening, position, true, contentSkipUndone)

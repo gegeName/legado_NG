@@ -35,6 +35,7 @@ class VideoFrameAdScanner {
         onCopyAdCancel: (() -> Unit)? = null,
         isKnownOpening: ((Long, Set<String>) -> Boolean)? = null,
         canReportDiagnostics: (() -> Boolean)? = null,
+        onRuleEvidence: ((Long, List<io.legado.features.adskip.UserAdTextRuleMatch>, Boolean) -> Unit)? = null,
     ) {
         sampling = true
         val now = SystemClock.elapsedRealtime()
@@ -85,7 +86,8 @@ class VideoFrameAdScanner {
                 scheduleNext(now, positionMs)
                 if (ticket != null) {
                     if (canReportDiagnostics?.invoke() == false) observer.unavailable(ticket, positionMs, "not_observable")
-                    else observer.sampled(ticket, positionMs, now, blocks, segment != null, copyMatched, canReportDiagnostics)
+                    else observer.sampled(ticket, positionMs, now, blocks, segment != null, copyMatched, canReportDiagnostics,
+                        onRuleEvidence)
                 }
                 segment?.let(onAd)
             }

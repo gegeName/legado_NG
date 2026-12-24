@@ -34,6 +34,7 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
     private data class Frame(
         val ticket: Ticket, val positionMs: Long, val sampledAtMs: Long,
         val blocks: List<List<AdCopyDetector.PositionedLine>>, val canReport: (() -> Boolean)?,
+        val onRuleEvidence: ((Long, List<UserAdTextRuleMatch>, Boolean) -> Unit)?,
     )
 
     private data class Hit(val ticket: Ticket, val positionMs: Long, val sampledAtMs: Long, val terms: Map<String, Set<Int>>)
@@ -91,6 +92,7 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
                 }
                 records.rulesChecked(ticket.rules.version)
                 val hits = result.associate { it.ruleId to it.matchedTermIndices }
+                frame.onRuleEvidence?.invoke(frame.positionMs, result, coverageById.values.any { it.isNotEmpty() })
                 if (coverageById.isNotEmpty() && (coverageById != lastTermCoverage ||
                         hits.keys != activeHit?.terms.orEmpty().keys)) {
                     val enabled = ticket.rules.rules.rules.filter { it.enabled }
@@ -135,6 +137,7 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
         ticket: Ticket, positionMs: Long, sampledAtMs: Long,
         blocks: List<List<AdCopyDetector.PositionedLine>>,
         countdownMatched: Boolean, copyMatched: Boolean, canReport: (() -> Boolean)?,
+        onRuleEvidence: ((Long, List<UserAdTextRuleMatch>, Boolean) -> Unit)?,
     ) {
         if (!isCurrent(ticket)) return
         ocr(positionMs, when {
@@ -144,7 +147,7 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
             else -> "text_no_confirmed_legacy_match"
         })
         if (!ticket.rules.enabled || ticket.rules.rules.rules.isEmpty()) return
-        if (frames.trySend(Frame(ticket, positionMs, sampledAtMs, blocks, canReport)).isFailure) {
+        if (frames.trySend(Frame(ticket, positionMs, sampledAtMs, blocks, canReport, onRuleEvidence)).isFailure) {
             invalidateFrames()
             ocr(positionMs, "rule_worker_busy")
         }

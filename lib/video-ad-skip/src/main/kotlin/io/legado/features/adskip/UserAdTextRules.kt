@@ -44,6 +44,7 @@ data class UserAdTextRuleMatch(
     val consecutiveFrames: Int,
     val snapshotVersion: Long,
     val matchedTermIndices: Set<Int> = emptySet(),
+    val startMs: Long = positionMs,
 )
 
 class UserAdTextRuleFormatException(
@@ -110,7 +111,7 @@ object UserAdTextRuleParser {
             val exclude = match.required("exclude", "$path.match").asStringArray("$path.match.exclude", 0, forEditing)
             val scope = enumValue<UserAdTextScope>(fields.required("scope", path).asString("$path.scope"), "$path.scope")
             val frames = fields.required("minConsecutiveFrames", path).asInteger("$path.minConsecutiveFrames")
-            if (frames !in 2..5) fail("$path.minConsecutiveFrames", "必须为 2 到 5 的整数")
+            if (frames !in 1..5) fail("$path.minConsecutiveFrames", "必须为 1 到 5 的整数")
             UserAdTextRule(id, name, enabled, mode, terms, exclude, scope, frames)
         }
         return UserAdTextRuleSet(rules.toList())
@@ -154,7 +155,7 @@ object UserAdTextRuleParser {
         "exclude": []
       },
       "scope": "CENTER",
-      "minConsecutiveFrames": 2
+      "minConsecutiveFrames": 1
     }
   ]
 }"""
@@ -228,7 +229,7 @@ enum class UserAdTextTestResult { MATCH, DISABLED, OUTSIDE_SCOPE, EXCLUDED, NO_M
 
 /** Stateful confirmation over the existing OCR samples; no playback control. */
 class UserAdTextRuleMatcher {
-    private data class Streak(val region: Int, val count: Int)
+    private data class Streak(val region: Int, val count: Int, val startMs: Long)
     private data class Block(val lines: List<String>, val exclusionLines: List<String>, val region: Int)
 
     private var snapshot = UserAdTextRuleSnapshot(0, UserAdTextRuleSet.EMPTY, false)
@@ -293,10 +294,11 @@ class UserAdTextRuleMatcher {
             val previousStreak = streaks[rule.id]?.takeIf { it.region in matchingRegions }
             val region = previousStreak?.region ?: matchingRegions.firstOrNull { it == 4 }
                 ?: matchingRegions.minOrNull() ?: continue
-            val count = ((previousStreak?.count ?: 0) + 1).coerceAtMost(rule.minConsecutiveFrames)
-            next[rule.id] = Streak(region, count)
-            if (count == rule.minConsecutiveFrames) {
-                results += UserAdTextRuleMatch(rule.id, region, positionMs, count, snapshot.version, allHits)
+            val count = (previousStreak?.count ?: 0) + 1
+            val startMs = previousStreak?.startMs ?: positionMs
+            next[rule.id] = Streak(region, count, startMs)
+            if (count >= rule.minConsecutiveFrames) {
+                results += UserAdTextRuleMatch(rule.id, region, positionMs, count, snapshot.version, allHits, startMs)
             }
         }
         streaks = next
@@ -350,7 +352,7 @@ class UserAdTextRuleMatcher {
         private fun meetsThreshold(rule: UserAdTextRule, hits: Int) = when (rule.mode) {
             UserAdTextMatchMode.ANY -> hits > 0
             UserAdTextMatchMode.ALL -> hits == rule.terms.size
-            UserAdTextMatchMode.MAJORITY -> hits > rule.terms.size / 2
+            UserAdTextMatchMode.MAJORITY -> hits * 2 >= rule.terms.size
         }
     }
 }

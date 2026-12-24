@@ -40,14 +40,14 @@ class CopyAdLocator(
 
     fun locate(
         pictures: List<ContentAdDetector.Picture>, audio: Map<Long, Int>, lastTextMs: Long,
-        disappearedMs: Long?, automatic: Boolean,
-    ): Long? = locateEvidence(pictures, audio, lastTextMs, disappearedMs, automatic)?.positionMs
+        disappearedMs: Long?, automatic: Boolean, ruleConfirmed: Boolean = false,
+    ): Long? = locateEvidence(pictures, audio, lastTextMs, disappearedMs, automatic, ruleConfirmed)?.positionMs
 
     data class LocatedEnd(val positionMs: Long, val audioVerified: Boolean)
 
     fun locateEvidence(
         pictures: List<ContentAdDetector.Picture>, audio: Map<Long, Int>, lastTextMs: Long,
-        disappearedMs: Long?, automatic: Boolean,
+        disappearedMs: Long?, automatic: Boolean, ruleConfirmed: Boolean = false,
     ): LocatedEnd? {
         val snapshot = readings
         val last = maxOf(lastTextMs, snapshot.entries.lastOrNull { it.value }?.key ?: startMs)
@@ -57,11 +57,12 @@ class CopyAdLocator(
                 .singleOrNull { it > last && abs(it - startMs - hint.durationMs) <= 3_000L }
             if (tailEnd != null && tailEnd <= latestEnd) return LocatedEnd(tailEnd, audioVerified = true)
         }
-        if (automatic && (hint == null || !hint.domainMatched || hint.strongKeyMatches < 2)) return null
+        if (automatic && !ruleConfirmed && (hint == null || !hint.domainMatched || hint.strongKeyMatches < 2)) return null
         val expected = hint?.takeIf { it.unambiguous }?.let { startMs + it.durationMs }
         val observed = clear.size >= 2 && clear[1] - clear[0] <= 2_500L
         // 预扫尚未看到文案连续消失时，用户点击也不能把广告内部黑帧当作结尾。
         if (!observed && (automatic || disappearedMs == null || last > disappearedMs)) return null
+        if (ruleConfirmed && (!observed || clear.size < 2)) return null
         val frames = pictures.distinctBy { it.positionMs / 240 }.sortedBy { it.positionMs }
         val cut = if (observed && last > startMs && clear.first() - last <= 1_500L) {
             cutAtTextExit(frames, last, clear.first())
