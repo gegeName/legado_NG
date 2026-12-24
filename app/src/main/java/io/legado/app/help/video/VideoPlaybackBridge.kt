@@ -1394,7 +1394,16 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                     copyLastTextMs = at
                     copySuspicions = listOf(AdSegment(start, maxOf(start + 1L, at + 1L)))
                     lastCopyEvidence = copySuspicions.first() to keys
-                    locateCopyEnd(start, ruleConfirmed = true)
+                    val openingSplice = detectedAds.openingSplice?.takeIf {
+                        it.segment.startMs == 0L && at in 0L until it.segment.endMs &&
+                            it.segment.endMs <= manager.duration &&
+                            manager.currentPosition in 0L until it.segment.endMs
+                    }
+                    if (openingSplice != null) {
+                        observedHlsOpening = openingSplice
+                        if (!adDiagnostics.fastReuseEnabled) confirmedHlsOpening = openingSplice
+                    }
+                    if (!maybeSkipAd()) locateCopyEnd(start, ruleConfirmed = true)
                     copyRequest?.observe(mapOf(at to true))
                 }
             },
@@ -1732,7 +1741,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private fun liveAdEvidence(): List<AdJumpEvidence> = buildList {
         detectedAds.confirmed.forEach { add(AdJumpEvidence(it, AdJumpSource.HLS)) }
         if (!contentSkipUndone) {
-            observedHlsOpening?.segment?.let { add(AdJumpEvidence(it, AdJumpSource.HLS_COPY)) }
+            observedHlsOpening?.segment?.let {
+                add(AdJumpEvidence(it, if (copyRuleConfirmed) AdJumpSource.LOCAL_RULE_HLS else AdJumpSource.HLS_COPY))
+            }
             (previewMatches + playbackMatches).forEach { segment ->
                 add(AdJumpEvidence(segment, if (matchesLocalRuleAudio(manager.currentPosition, segment))
                     AdJumpSource.LOCAL_RULE_AUDIO else AdJumpSource.AUDIO))
@@ -1781,12 +1792,13 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         val spliceUsed = when (chosen.source) {
             AdJumpSource.HLS_REUSE -> verifiedOpeningSplice()
-            AdJumpSource.HLS_COPY -> observedHlsOpening
+            AdJumpSource.HLS_COPY, AdJumpSource.LOCAL_RULE_HLS -> observedHlsOpening
             AdJumpSource.HLS -> matchingOpeningSplice(chosen.segment)?.also { rememberSplice(it, System.currentTimeMillis()) }
             AdJumpSource.AUDIO -> verifiedOpeningSplice()?.takeIf { it.segment == chosen.segment }
             else -> null
         }
-        if (chosen.source == AdJumpSource.HLS || chosen.source == AdJumpSource.HLS_COPY) {
+        if (chosen.source == AdJumpSource.HLS || chosen.source == AdJumpSource.HLS_COPY ||
+            chosen.source == AdJumpSource.LOCAL_RULE_HLS) {
             rememberVersionedSegments(listOf(chosen.segment))
         }
         if ((chosen.source == AdJumpSource.COPY_VERIFIED || chosen.source == AdJumpSource.LOCAL_RULE) && copy != null) {
@@ -1813,7 +1825,8 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             adPerformance?.detected("hls-opening", 1)
             val live = observedHlsOpening == hlsOpening
             if (live) rememberVersionedSegments(listOf(hlsSegment))
-            skipAd(hlsSegment, position, source = if (live) AdJumpSource.HLS_COPY else AdJumpSource.HLS_REUSE)
+            skipAd(hlsSegment, position, source = if (!live) AdJumpSource.HLS_REUSE
+                else if (copyRuleConfirmed) AdJumpSource.LOCAL_RULE_HLS else AdJumpSource.HLS_COPY)
             lastSkippedHlsOpeningKey = hlsOpening.cacheKey
             return true
         }
