@@ -24,6 +24,20 @@ class AdOpeningAudioProfiles {
         return add(Profile(segment.endMs, head, tail, now, spliceKey?.takeIf { splicePattern.matches(it) }))
     }
 
+    /** Requires a complete template or a matched audio tail; text alone never supplies the end. */
+    fun rememberDetectedOpening(
+        matches: List<AdSegment>, audio: Map<Long, Int>, now: Long, sawOpeningText: Boolean,
+        splice: HlsOpeningSplice?,
+    ): Boolean {
+        val endings = matches.filter { it.startMs <= STEP && it.endMs >= MIN_END_MS }
+            .map(AdSegment::endMs).distinct()
+        val end = endings.singleOrNull() ?: return false
+        if (splice != null) {
+            return kotlin.math.abs(splice.segment.endMs - end) <= STEP && remember(splice.segment, audio, now, splice.cacheKey)
+        }
+        return sawOpeningText && remember(AdSegment(0, end), audio, now)
+    }
+
     fun candidates(audio: Map<Long, Int>, now: Long, durationMs: Long, positionMs: Long): List<Profile> =
         entries.filter { it.endMs < durationMs && positionMs in 0L until (it.endMs - MIN_REMAINING_MS) &&
             now - it.learnedAt in 0..AdSharedAdCache.DEFAULT_TTL_MS &&
@@ -33,6 +47,13 @@ class AdOpeningAudioProfiles {
         val first = candidates.firstOrNull() ?: return null
         if (candidates.any { it.endMs != first.endMs }) return null
         return candidates.firstOrNull { ContentAdDetector.matchesOpeningFingerprint(it.tail, audio, it.tailStartMs) }
+    }
+
+    fun usedAt(segment: AdSegment, audio: Map<Long, Int>): Profile? {
+        if (segment.startMs > STEP) return null
+        val head = extract(audio, HEAD_START_MS) ?: return null
+        val tail = extract(audio, tailStart(segment.endMs)) ?: return null
+        return entries.firstOrNull { it.endMs == segment.endMs && it.head == head && it.tail == tail }
     }
 
     fun contains(profile: Profile) = entries.any { it.sameCut(profile) }

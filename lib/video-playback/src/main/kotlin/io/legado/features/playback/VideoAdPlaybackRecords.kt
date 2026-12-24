@@ -6,11 +6,16 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class AdJumpStatus { REQUESTED, REACHED, UNCONFIRMED, INTERRUPTED }
 
+internal data class AdRuleCoverage(
+    val name: String, val matchedTerms: List<String>, val totalTerms: Int, val confirmed: Boolean,
+)
+
 internal sealed interface AdPlaybackRecord {
     val id: Long
 
     data class RuleHit(
         override val id: Long, val positionMs: Long, val names: List<String>, val ruleCount: Int, val rulesVersion: Long,
+        val enabledRuleCount: Int = ruleCount, val coverage: List<AdRuleCoverage> = emptyList(),
     ) : AdPlaybackRecord
 
     data class AdJump(
@@ -44,8 +49,11 @@ internal class VideoAdPlaybackRecords {
         if (current.checkedRulesVersion != version) mutableState.value = current.copy(checkedRulesVersion = version)
     }
 
-    fun ruleHit(positionMs: Long, names: List<String>, count: Int, version: Long) {
-        append(AdPlaybackRecord.RuleHit(nextId++, positionMs, names.toList(), count, version))
+    fun ruleHit(
+        positionMs: Long, names: List<String>, count: Int, version: Long,
+        enabledRuleCount: Int = count, coverage: List<AdRuleCoverage> = emptyList(),
+    ) {
+        append(AdPlaybackRecord.RuleHit(nextId++, positionMs, names.toList(), count, version, enabledRuleCount, coverage))
     }
 
     fun seekRequested(

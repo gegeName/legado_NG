@@ -10,6 +10,7 @@ import io.legado.features.adskip.AdObservation
 import io.legado.features.adskip.AdSegment
 import io.legado.features.adskip.AdShadowDecisionEngine
 import io.legado.features.adskip.HlsAdBreaks
+import io.legado.features.adskip.UserAdTextRuleMatch
 import io.legado.features.adskip.UserAdTextRuleMatcher
 import io.legado.features.adskip.UserAdTextRuleSnapshot
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +35,8 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
         val blocks: List<List<AdCopyDetector.PositionedLine>>, val canReport: (() -> Boolean)?,
     )
 
-    private data class Hit(val ticket: Ticket, val positionMs: Long, val sampledAtMs: Long, val ruleIds: Set<String>)
+    private data class Hit(val ticket: Ticket, val positionMs: Long, val sampledAtMs: Long, val terms: Map<String, Set<Int>>)
+    private var openingTextHit: Ticket? = null
     private var session = 0L
     private var seekEpoch = 0L
     private var continuity = 0L
@@ -42,6 +44,7 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
     private var lastOcr = ""
     private var lastDecision = ""
     private var activeHit: Hit? = null
+    private var lastTermCoverage = emptyMap<String, Set<Int>>()
     private var wasFrameObservable = false
     private val records = store.playbackRecords
     private var lastHint = false
@@ -68,15 +71,16 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
             for (frame in frames) {
                 val ticket = frame.ticket
                 if (!isCurrent(ticket)) continue
-                val result = withContext(Dispatchers.Default) {
+                val (result, coverageById) = withContext(Dispatchers.Default) {
+                    val coverage = linkedMapOf<String, Set<Int>>()
                     try {
                         matcher.configure(ticket.rules)
                         if (previous?.let(ticket::follows) != true) matcher.reset()
                         previous = ticket
-                        matcher.inspect(frame.positionMs, frame.sampledAtMs, frame.blocks)
+                        matcher.inspect(frame.positionMs, frame.sampledAtMs, frame.blocks) { id, terms -> coverage[id] = terms } to coverage
                     } catch (_: RuntimeException) {
                         matcher.reset()
-                        emptyList()
+                        emptyList<UserAdTextRuleMatch>() to emptyMap<String, Set<Int>>()
                     }
                 }
                 if (!isCurrent(ticket)) continue
@@ -85,13 +89,20 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
                     continue
                 }
                 records.rulesChecked(ticket.rules.version)
-                val ids = result.mapTo(linkedSetOf()) { it.ruleId }
-                if (ids.isNotEmpty() && ids != activeHit?.ruleIds) {
-                    val names = ticket.rules.rules.rules.asSequence().filter { it.id in ids }.take(5).map { it.name }.toList()
-                    records.ruleHit(frame.positionMs, names, ids.size, ticket.rules.version)
-                    log("rule_candidate at=${frame.positionMs} count=${ids.size} ids=${ids.take(5).joinToString(",")}")
+                val hits = result.associate { it.ruleId to it.matchedTermIndices }
+                if (coverageById.isNotEmpty() && (coverageById != lastTermCoverage ||
+                        hits.keys != activeHit?.terms.orEmpty().keys)) {
+                    val enabled = ticket.rules.rules.rules.filter { it.enabled }
+                    val coverage = enabled.mapNotNull { rule -> coverageById[rule.id]?.let { indices ->
+                        AdRuleCoverage(rule.name, indices.map(rule.terms::get), rule.terms.size, rule.id in hits)
+                    } }
+                    records.ruleHit(frame.positionMs, enabled.filter { it.id in hits }.map { it.name }, hits.size,
+                        ticket.rules.version, enabled.size, coverage)
+                    if (hits.isNotEmpty()) log("rule_candidate at=${frame.positionMs} count=${hits.size}/${enabled.size} ids=${hits.keys.joinToString(",")}")
                 }
-                activeHit = if (ids.isEmpty()) null else Hit(ticket, frame.positionMs, frame.sampledAtMs, ids)
+                lastTermCoverage = coverageById
+                if (hits.isNotEmpty() && frame.positionMs <= 5_000L) openingTextHit = ticket
+                activeHit = if (hits.isEmpty()) null else Hit(ticket, frame.positionMs, frame.sampledAtMs, hits)
             }
         }
     }
@@ -99,6 +110,10 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
     internal fun beginFrame() = Ticket(session, seekEpoch, continuity, ++sequence, effectiveRules())
 
     fun hasFreshRuleCandidate(positionMs: Long): Boolean = fastReuseEnabled && currentHit(positionMs) != null
+
+    fun sawTextAtOpening(): Boolean = openingTextHit?.let { ticket ->
+        ticket.session == session && ticket.seekEpoch == seekEpoch && ticket.rules === effectiveRules()
+    } == true
 
     private fun currentHit(positionMs: Long): Hit? = activeHit?.takeIf {
         isCurrent(it.ticket) && positionMs - it.positionMs in 0L..UserAdTextRuleMatcher.MAX_SAMPLE_GAP_MS &&
@@ -133,6 +148,7 @@ class VideoAdDiagnostics private constructor(private val store: VideoAdTextRuleS
     fun invalidateFrames() {
         continuity++
         activeHit = null
+        lastTermCoverage = emptyMap()
         frames.tryReceive()
     }
 

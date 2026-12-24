@@ -22,7 +22,7 @@ data class UserAdTextRule(
     val minConsecutiveFrames: Int,
 )
 
-enum class UserAdTextMatchMode { ANY, ALL }
+enum class UserAdTextMatchMode { ANY, ALL, MAJORITY }
 enum class UserAdTextScope { CENTER, ANY }
 
 data class UserAdTextRuleSet(val rules: List<UserAdTextRule>) {
@@ -43,6 +43,7 @@ data class UserAdTextRuleMatch(
     val positionMs: Long,
     val consecutiveFrames: Int,
     val snapshotVersion: Long,
+    val matchedTermIndices: Set<Int> = emptySet(),
 )
 
 class UserAdTextRuleFormatException(
@@ -245,6 +246,7 @@ class UserAdTextRuleMatcher {
 
     fun inspect(
         positionMs: Long, sampledAtMs: Long, blocks: List<List<AdCopyDetector.PositionedLine>>,
+        onTerms: ((String, Set<Int>) -> Unit)? = null,
     ): List<UserAdTextRuleMatch> {
         if (rules.isEmpty() || positionMs < 0 || sampledAtMs < 0) return emptyList()
         val previous = lastPositionMs
@@ -278,15 +280,23 @@ class UserAdTextRuleMatcher {
         val results = mutableListOf<UserAdTextRuleMatch>()
         for (rule in rules) {
             val candidates = if (rule.scope == UserAdTextScope.CENTER) center else anywhere
-            val matchingRegions = candidates.asSequence()
-                .filter { matches(rule, it.lines, it.exclusionLines) == UserAdTextTestResult.MATCH }.map(Block::region).toSet()
+            val majority = rule.mode == UserAdTextMatchMode.MAJORITY
+            val eligible = candidates.filterNot { excluded(rule, if (majority) it.lines else it.exclusionLines) }
+            val allHits = termHits(rule, eligible.flatMap(Block::lines))
+            if (allHits.isNotEmpty()) onTerms?.invoke(rule.id, allHits)
+            val matchingRegions = if (majority) {
+                // The brand, domain and slogan can occupy different OCR blocks of the same frame.
+                if (candidates.size != eligible.size || !meetsThreshold(rule, allHits.size)) continue
+                setOf(4)
+            } else eligible.asSequence().filter { meetsThreshold(rule, termHits(rule, it.lines).size) }
+                .map(Block::region).toSet()
             val previousStreak = streaks[rule.id]?.takeIf { it.region in matchingRegions }
             val region = previousStreak?.region ?: matchingRegions.firstOrNull { it == 4 }
                 ?: matchingRegions.minOrNull() ?: continue
             val count = ((previousStreak?.count ?: 0) + 1).coerceAtMost(rule.minConsecutiveFrames)
             next[rule.id] = Streak(region, count)
             if (count == rule.minConsecutiveFrames) {
-                results += UserAdTextRuleMatch(rule.id, region, positionMs, count, snapshot.version)
+                results += UserAdTextRuleMatch(rule.id, region, positionMs, count, snapshot.version, allHits)
             }
         }
         streaks = next
@@ -327,13 +337,20 @@ class UserAdTextRuleMatcher {
         }
 
         private fun matches(rule: UserAdTextRule, lines: List<String>, exclusions: List<String>): UserAdTextTestResult {
-            if (rule.exclude.any { word -> exclusions.any { word in it } }) return UserAdTextTestResult.EXCLUDED
-            fun contains(word: String) = lines.any { word in it }
-            val hit = when (rule.mode) {
-                UserAdTextMatchMode.ANY -> rule.terms.any(::contains)
-                UserAdTextMatchMode.ALL -> rule.terms.all(::contains)
-            }
-            return if (hit) UserAdTextTestResult.MATCH else UserAdTextTestResult.NO_MATCH
+            if (excluded(rule, exclusions)) return UserAdTextTestResult.EXCLUDED
+            return if (meetsThreshold(rule, termHits(rule, lines).size)) UserAdTextTestResult.MATCH else UserAdTextTestResult.NO_MATCH
+        }
+
+        private fun excluded(rule: UserAdTextRule, lines: List<String>) =
+            rule.exclude.any { word -> lines.any { word in it } }
+
+        private fun termHits(rule: UserAdTextRule, lines: List<String>): Set<Int> =
+            rule.terms.indices.filterTo(linkedSetOf()) { index -> lines.any { rule.terms[index] in it } }
+
+        private fun meetsThreshold(rule: UserAdTextRule, hits: Int) = when (rule.mode) {
+            UserAdTextMatchMode.ANY -> hits > 0
+            UserAdTextMatchMode.ALL -> hits == rule.terms.size
+            UserAdTextMatchMode.MAJORITY -> hits > rule.terms.size / 2
         }
     }
 }

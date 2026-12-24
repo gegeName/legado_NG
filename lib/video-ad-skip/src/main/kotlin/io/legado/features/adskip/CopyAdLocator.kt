@@ -41,14 +41,21 @@ class CopyAdLocator(
     fun locate(
         pictures: List<ContentAdDetector.Picture>, audio: Map<Long, Int>, lastTextMs: Long,
         disappearedMs: Long?, automatic: Boolean,
-    ): Long? {
+    ): Long? = locateEvidence(pictures, audio, lastTextMs, disappearedMs, automatic)?.positionMs
+
+    data class LocatedEnd(val positionMs: Long, val audioVerified: Boolean)
+
+    fun locateEvidence(
+        pictures: List<ContentAdDetector.Picture>, audio: Map<Long, Int>, lastTextMs: Long,
+        disappearedMs: Long?, automatic: Boolean,
+    ): LocatedEnd? {
         val snapshot = readings
         val last = maxOf(lastTextMs, snapshot.entries.lastOrNull { it.value }?.key ?: startMs)
         val clear = snapshot.entries.filter { !it.value && it.key > last }.map { it.key }
         if (hint != null && hint.tail.isNotEmpty()) {
             val tailEnd = ContentAdDetector.match(listOf(hint.tail), audio).map { it.endMs }
                 .singleOrNull { it > last && abs(it - startMs - hint.durationMs) <= 3_000L }
-            if (tailEnd != null && tailEnd <= latestEnd) return tailEnd
+            if (tailEnd != null && tailEnd <= latestEnd) return LocatedEnd(tailEnd, audioVerified = true)
         }
         if (automatic && (hint == null || !hint.domainMatched || hint.strongKeyMatches < 2)) return null
         val expected = hint?.takeIf { it.unambiguous }?.let { startMs + it.durationMs }
@@ -66,7 +73,7 @@ class CopyAdLocator(
         if (hint != null && (match < startMs + hint.earliestMs - 2_000L ||
                 !hint.unambiguous && last < startMs + hint.earliestMs - 3_000L)) return null
         if (observed && match > clear.first() + 2_000L) return null
-        return match
+        return LocatedEnd(match, audioVerified = false)
     }
 
     /** 只在相邻的末次文案和首次无文案之间找切点，后续至少两帧不能回到原画面。 */

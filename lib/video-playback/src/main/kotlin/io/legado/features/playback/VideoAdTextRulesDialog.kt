@@ -264,7 +264,7 @@ fun VideoAdTextRulesDialog(onDismiss: () -> Unit) {
                             }
                         }
                         RuleToggle(
-                            title = "快速复用广告终点", detail = "核验是同一版广告后才跳；需要开启自动识别。声音核验还需开启预扫。",
+                            title = "快速复用广告终点", detail = "没有可复用终点时继续常规检测，确认后会学习。声音核验需要开启预扫。",
                             checked = fastReuse, enabled = !busy, onChange = store::setFastReuse,
                         )
                         RuleToggle(
@@ -385,9 +385,15 @@ private fun RulePlaybackRecords(
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         when (record) {
                             is AdPlaybackRecord.RuleHit -> {
-                                Text("${recordTime(record.positionMs)} · 规则命中", style = MaterialTheme.typography.titleSmall)
-                                val extra = if (record.ruleCount > record.names.size) " 等 ${record.ruleCount} 条" else ""
-                                RuleSupportingText(record.names.joinToString("、") + extra)
+                                val title = if (record.ruleCount > 0) "规则命中" else "读到关键词，规则未确认"
+                                Text("${recordTime(record.positionMs)} · $title", style = MaterialTheme.typography.titleSmall)
+                                RuleSupportingText("命中 ${record.ruleCount} / ${record.enabledRuleCount} 条启用规则")
+                                if (record.coverage.isEmpty()) RuleSupportingText(record.names.joinToString("、"))
+                                record.coverage.forEach { hit ->
+                                    val status = if (hit.confirmed) "已命中" else "未确认"
+                                    RuleSupportingText("${hit.name} · ${hit.matchedTerms.size} / ${hit.totalTerms} 个关键词 · $status")
+                                    if (hit.matchedTerms.isNotEmpty()) RuleSupportingText(hit.matchedTerms.joinToString("、"))
+                                }
                                 if (record.rulesVersion != snapshot.version) RuleSupportingText("来自修改前的规则设置。")
                             }
                             is AdPlaybackRecord.AdJump -> {
@@ -519,7 +525,7 @@ private fun RuleEditor(
             supportingText = { Text("每行一个，最多 ${UserAdTextRuleParser.MAX_TERMS} 个，按字面匹配。") })
         OutlinedTextField(exclude, { exclude = it }, Modifier.fillMaxWidth(), enabled = !busy,
             label = { Text("排除词（可选）") }, minLines = 2, maxLines = 5,
-            supportingText = { Text("每行一个；同一文字块出现排除词时不命中。") })
+            supportingText = { Text("每行一个；出现排除词时不命中：任一词/全部词按块，过半关键词按整帧所选范围。") })
         Column {
             RuleSupportingText("匹配方式")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -528,6 +534,8 @@ private fun RuleEditor(
                 FilterChip(mode == UserAdTextMatchMode.ALL, { mode = UserAdTextMatchMode.ALL },
                     label = { Text("全部词") }, enabled = !busy)
             }
+            FilterChip(mode == UserAdTextMatchMode.MAJORITY, { mode = UserAdTextMatchMode.MAJORITY },
+                label = { Text("过半关键词（可跨文字块）") }, enabled = !busy)
         }
         Column {
             RuleSupportingText("画面范围")
@@ -619,9 +627,9 @@ private fun RuleFieldGuide(onBack: () -> Unit) {
         RuleFieldSection(
             "匹配条件",
             "match" to "把下面的 mode、terms 和 exclude 放在同一个对象里。",
-            "match.mode" to "填 \"ANY\"：任一词命中；填 \"ALL\"：所有词都要在同一个 OCR 文字块内命中，不跨块。",
+            "match.mode" to "填 \"ANY\"：任一词命中；填 \"ALL\"：所有词都要在同一个 OCR 文字块内命中；填 \"MAJORITY\"：同一帧指定范围内超过一半关键词命中，可跨文字块。",
             "match.terms" to "要找的文字，如 [\"下载某某客户端\"]。填 1–${UserAdTextRuleParser.MAX_TERMS} 个短语，每个最多 ${UserAdTextRuleParser.MAX_TERM_LENGTH} 个字符。按字面包含匹配，不支持正则。",
-            "match.exclude" to "同一文字块内出现任一排除词，就不算命中。没有排除词填 []，最多 ${UserAdTextRuleParser.MAX_TERMS} 个，每个最多 ${UserAdTextRuleParser.MAX_TERM_LENGTH} 个字符。",
+            "match.exclude" to "任一词/全部词按块排除；过半模式在检查范围内出现排除词就否决该帧。没有排除词填 []，最多 ${UserAdTextRuleParser.MAX_TERMS} 个，每个最多 ${UserAdTextRuleParser.MAX_TERM_LENGTH} 个字符。",
             "scope" to "填 \"CENTER\" 只匹配画面中央的文字，填 \"ANY\" 不限位置。建议先用 CENTER，减少角标和字幕误命中。",
             "minConsecutiveFrames" to "填 2 到 5 的整数。播放时，同一区域要连续命中指定次数；建议先用 2，次数越多越谨慎。",
         )
