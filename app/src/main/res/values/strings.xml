@@ -1185,7 +1185,7 @@
         \u3000\u3000 This is an open source reading software newly developed by Kotlin, welcome to join us.
     </string>
     <string name="app_share_description">
-        阅读NG download link：\n https://github.com/joestar817/legado_NG/releases
+        阅读NG download link：\n https://github.com/gegeName/legado_NG/releases
     </string>
     <string name="version_name">Version %s</string>
     <string name="pt_background_verification">Background-verification</string>
@@ -2829,7 +2829,7 @@
     <string name="about_action_github">GitHub</string>
     <string name="about_action_update">Update</string>
     <string name="app_share_description_ng">
-        阅读NG 下载地址：\nhttps://github.com/joestar817/legado_NG/releases
+        阅读NG 下载地址：\nhttps://github.com/gegeName/legado_NG/releases
     </string>
     <string name="sure_cache_book">是否确认开始缓存？</string>
     <string name="non_printable_set">不可视字符设定</string>

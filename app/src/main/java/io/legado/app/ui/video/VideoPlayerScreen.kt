@@ -108,17 +108,15 @@ fun VideoPlayerScreen(
         val playerHeight = if (windowed) (maxWidth * 9 / 16).coerceAtMost(maxHeight / 2) else maxHeight
         val aspect = state.aspect
         val portraitVideo = state.width > 0 && state.height > 0 && aspect < 1f
-        val fillPortrait = mode == VideoPresentation.IMMERSIVE && !landscape && portraitVideo
-        val fitWidth = minOf(maxWidth, playerHeight * aspect)
-        val frameWidth = if (fillPortrait) maxWidth else fitWidth
-        val frameHeight = if (fillPortrait) playerHeight else fitWidth / aspect
+        val fitPortraitWidth = mode == VideoPresentation.IMMERSIVE && !landscape && portraitVideo
+        val frameWidth = if (fitPortraitWidth) maxWidth else minOf(maxWidth, playerHeight * aspect)
+        val videoHeight = frameWidth / aspect
+        val frameHeight = minOf(videoHeight, playerHeight)
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(playerHeight).background(Color.Black)) {
                 val frame = Modifier.align(Alignment.Center).size(frameWidth, frameHeight)
-                val videoModifier = if (fillPortrait) {
-                    // Cover the viewport uniformly; crop the overflow, not the video's aspect ratio.
-                    val videoWidth = maxOf(frameWidth, frameHeight * aspect)
-                    Modifier.requiredSize(videoWidth, videoWidth / aspect)
+                val videoModifier = if (fitPortraitWidth && videoHeight > playerHeight) {
+                    Modifier.fillMaxWidth().requiredHeight(videoHeight)
                 } else Modifier.fillMaxSize()
                 VideoRenderHost(owner, state, danmaku, frame.clipToBounds(), videoModifier = videoModifier)
                 NgVideoCaptions(frame.windowInsetsPadding(controlInsets))

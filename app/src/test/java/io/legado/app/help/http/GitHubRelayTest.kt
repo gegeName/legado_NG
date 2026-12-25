@@ -15,14 +15,22 @@ class GitHubRelayTest {
         }
     }
 
-    @Test fun updateReleaseWhitelistAndExistingCandidateOrderAreUnchanged() {
-        val api = "https://api.github.com/repos/joestar817/legado_NG/releases/latest"
-        assertEquals(listOf("https://gh-proxy.com/$api", api), AppUpdateRelay.apiCandidates(api))
+    @Test fun updateReleaseWhitelistUsesNewRepositoryWithExistingCandidateOrder() {
+        val apiBase = "https://api.github.com/repos/gegeName/legado_NG/releases"
+        listOf(false to "$apiBase/latest", true to "$apiBase/tags/beta").forEach { (beta, api) ->
+            assertEquals(api, AppUpdateRelay.releaseApiUrl(beta))
+            assertEquals(listOf("https://gh-proxy.com/$api", api), AppUpdateRelay.apiCandidates(api))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AppUpdateRelay.apiCandidates("https://api.github.com/repos/joestar817/legado_NG/releases/latest")
+        }
         assertThrows(IllegalArgumentException::class.java) {
             AppUpdateRelay.apiCandidates("https://api.github.com/repos/joestar817/legado-resources/commits/catalog")
         }
         val file = "app.apk"
-        val download = "https://github.com/joestar817/legado_NG/releases/download/v1/$file"
+        val download = "https://github.com/gegeName/legado_NG/releases/download/v1/$file"
+        assertTrue(AppUpdateRelay.isAllowedReleaseDownloadUrl(download.replace("gegeName", "gegename"), file))
+        assertFalse(AppUpdateRelay.isAllowedReleaseDownloadUrl(download.replace("gegeName", "joestar817"), file))
         val candidates = AppUpdateRelay.downloadCandidates(download, file)
         assertTrue(candidates.first().startsWith("https://download.githubcdn.com?url="))
         assertEquals(listOf("https://gh-proxy.com/$download", download), candidates.drop(1))

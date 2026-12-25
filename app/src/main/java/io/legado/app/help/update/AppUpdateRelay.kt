@@ -10,8 +10,12 @@ import java.security.MessageDigest
 internal object AppUpdateRelay {
 
     private const val STREAM_DOWNLOAD_URL = "https://download.githubcdn.com?url="
-    private const val RELEASE_OWNER = "joestar817"
+    private const val RELEASE_OWNER = "gegeName"
     private const val RELEASE_REPOSITORY = "legado_NG"
+    private const val RELEASE_API_PATH = "/repos/$RELEASE_OWNER/$RELEASE_REPOSITORY/releases"
+
+    fun releaseApiUrl(beta: Boolean): String =
+        "https://api.github.com$RELEASE_API_PATH/${if (beta) "tags/beta" else "latest"}"
 
     fun apiCandidates(gitHubUrl: String): List<String> {
         require(isAllowedGitHubApiUrl(gitHubUrl)) { "不支持的 GitHub 更新接口" }
@@ -30,8 +34,8 @@ internal object AppUpdateRelay {
         if (uri.rawQuery != null || uri.rawFragment != null || uri.userInfo != null) return false
         val pathSegments = uri.path.split('/').filter(String::isNotEmpty)
         return pathSegments.size == 6 &&
-            pathSegments[0] == RELEASE_OWNER &&
-            pathSegments[1] == RELEASE_REPOSITORY &&
+            pathSegments[0].equals(RELEASE_OWNER, ignoreCase = true) &&
+            pathSegments[1].equals(RELEASE_REPOSITORY, ignoreCase = true) &&
             pathSegments[2] == "releases" &&
             pathSegments[3] == "download" &&
             pathSegments[4].isNotBlank() &&
@@ -42,8 +46,8 @@ internal object AppUpdateRelay {
         val uri = url.toUriOrNull() ?: return false
         if (uri.scheme != "https" || uri.host != "api.github.com" || uri.port != -1) return false
         if (uri.rawQuery != null || uri.rawFragment != null || uri.userInfo != null) return false
-        return uri.path == "/repos/$RELEASE_OWNER/$RELEASE_REPOSITORY/releases/latest" ||
-            uri.path == "/repos/$RELEASE_OWNER/$RELEASE_REPOSITORY/releases/tags/beta"
+        return uri.path == "$RELEASE_API_PATH/latest" ||
+            uri.path == "$RELEASE_API_PATH/tags/beta"
     }
 
     private fun String.toUriOrNull(): URI? = runCatching { URI(this) }.getOrNull()

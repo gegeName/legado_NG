@@ -30,11 +30,7 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
         }
 
     private suspend fun getLatestRelease(): List<AppReleaseInfo> {
-        val gitHubUrl = if (checkVariant.isBeta()) {
-            "https://api.github.com/repos/joestar817/legado_NG/releases/tags/beta"
-        } else {
-            "https://api.github.com/repos/joestar817/legado_NG/releases/latest"
-        }
+        val gitHubUrl = AppUpdateRelay.releaseApiUrl(beta = checkVariant.isBeta())
         var lastError: Throwable? = null
         for (releaseUrl in AppUpdateRelay.apiCandidates(gitHubUrl)) {
             try {
