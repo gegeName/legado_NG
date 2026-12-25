@@ -353,6 +353,8 @@ class ReadBookActivity : BaseReadBookActivity(),
                 autoPageStop()
                 return@addCallback
             }
+            upSystemUiVisibility()
+            binding.root.post { upSystemUiVisibility() }
             finish()
         }
     }
