@@ -121,7 +121,7 @@ internal object NgVideoPreload {
         val bookCopy = snapshotBook(book)
         val chapterCopy = chapter.copy(variable = key.episode.variables)
         detail.start(owner, key,
-            resolve = { resolve(key.episode.sourceVersion, bookCopy, chapterCopy, key.episode.selection) },
+            resolve = { resolve(key.episode.sourceVersion, bookCopy, chapterCopy, key.episode.selection, skipContentCache = true) },
             prepare = { null })
         return detail.offer(owner, key)
     }
@@ -151,10 +151,11 @@ internal object NgVideoPreload {
             it.downloadUrls = book.downloadUrls?.toList()
         }
 
-    private suspend fun resolve(source: String, book: Book, chapter: BookChapter, selection: PlaybackSelection) =
+    private suspend fun resolve(source: String, book: Book, chapter: BookChapter, selection: PlaybackSelection,
+        skipContentCache: Boolean = false) =
         withContext(Dispatchers.IO) {
             NgVideoEpisodeResolver.resolve(GSON.fromJson(source, BookSource::class.java), book, chapter, selection,
-                File(FileUtils.getCachePath(), "video_temp"), save = false)
+                File(FileUtils.getCachePath(), "video_temp"), save = false, skipContentCache = skipContentCache)
         }
 
     private fun preparePlayer(plan: NgResolvedEpisode, discardLive: Boolean = false): Media3VideoEngine {

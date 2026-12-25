@@ -9,6 +9,7 @@ import androidx.media3.common.util.Size
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.*
 import androidx.media3.exoplayer.audio.AudioSink
@@ -367,7 +368,11 @@ internal class Media3VideoEngine {
                     failed = false
                     created.seekToDefaultPosition()
                     created.prepare()
-                } else listener?.onError(error.errorCode, 0)
+                } else {
+                    val response = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                    listener?.onError(error.errorCode, response?.responseCode ?: 0)
+                }
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (player === created && !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {

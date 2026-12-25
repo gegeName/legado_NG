@@ -48,6 +48,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * 后台webView
@@ -75,7 +76,7 @@ class BackstageWebView(
     private var resolvedSource: BaseSource? = source
     private val resultHandled = AtomicBoolean()
 
-    suspend fun getStrResponse(): StrResponse = withTimeout(timeout ?: 60000L) {
+    suspend fun getStrResponse(): StrResponse = withTimeout((timeout ?: 60000L).milliseconds) {
         suspendCancellableCoroutine { block ->
             block.invokeOnCancellation {
                 resultHandled.set(true)

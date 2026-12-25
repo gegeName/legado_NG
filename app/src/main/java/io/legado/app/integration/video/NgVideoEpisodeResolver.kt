@@ -35,7 +35,8 @@ internal data class NgResolvedEpisode(
 
 internal object NgVideoEpisodeResolver {
     suspend fun resolve(source: BookSource, book: Book, chapter: BookChapter,
-                        selection: PlaybackSelection, directory: File, save: Boolean): NgResolvedEpisode =
+                        selection: PlaybackSelection, directory: File, save: Boolean,
+                        skipContentCache: Boolean = false, refreshAddress: Boolean = false): NgResolvedEpisode =
         NgVideoBridge.analyzingRules {
             val session = VideoFeatures()
             val identity = listOf(source.getKey(), book.bookUrl, chapter.index, chapter.url).joinToString("\u0000")
@@ -52,9 +53,15 @@ internal object NgVideoEpisodeResolver {
             }
             fun resources(): List<VideoResource> = chapter.variableMap["legadoFeatures.videos"]
                 ?.let { GSON.fromJson(it, Array<VideoResource>::class.java).toList() }.orEmpty()
+            val refreshedContent = if (refreshAddress && NgExtensionSourceBridge.handles(source)) {
+                chapter.putVariable("legadoFeatures.videos", null)
+                NgExtensionSourceBridge.content(source, book, chapter, save)
+            } else null
             var variants = resources()
             val request = timed("扩展资源") {
-                if (variants.isEmpty()) null else session.resolveRefreshing(revision, identity, variants) {
+                if (variants.isEmpty()) null
+                else if (refreshedContent != null) session.resolve(revision, identity, variants)
+                else session.resolveRefreshing(revision, identity, variants) {
                     NgExtensionSourceBridge.content(source, book, chapter, save = false)
                     resources().also { variants = it }
                 }
@@ -62,12 +69,13 @@ internal object NgVideoEpisodeResolver {
             val content = if (request == null) {
                 timed("正文获取") {
                     NgVideoBridge.ruleContent {
-                        val raw = BookHelp.getContent(book, chapter)?.takeIf { it.isNotBlank() } ?: try {
+                        val cachedContent = if (skipContentCache || refreshAddress) null else BookHelp.getContent(book, chapter)
+                        val raw = refreshedContent ?: cachedContent?.takeIf { it.isNotBlank() } ?: try {
                             WebBook.getContentAwait(source, book, chapter, needSave = save)
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
-                            if (NgExtensionSourceBridge.handles(source)) throw error
+                            if (refreshAddress || NgExtensionSourceBridge.handles(source)) throw error
                             AppLog.put("视频播放：正文解析失败，回退章节地址\n${error.localizedMessage}", error)
                             null
                         }

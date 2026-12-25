@@ -142,7 +142,7 @@ object VideoPlay : CoroutineScope by MainScope(){
     /**
      * 开始播放
      */
-    fun startPlay(target: VideoPlaybackTarget, detailToken: Long? = null) {
+    fun startPlay(target: VideoPlaybackTarget, detailToken: Long? = null, refreshAddress: Boolean = false) {
         val source = source ?: run {
             detailToken?.let(NgVideoPreload::discardDetailOffer)
             return
@@ -150,7 +150,9 @@ object VideoPlay : CoroutineScope by MainScope(){
         danmakuStr = null
         danmakuFile = null
         stopLoading()
-        if (detailToken == null && NgVideoPreload.tryStart(target) { nextResolution = it }) return
+        val listPlayback = target === VideoPlaybackBridge && ListResultVideo.isDirectSession(book)
+        if (listPlayback) ListResultVideo.beginAddressAttempt(refreshAddress)
+        if (!refreshAddress && detailToken == null && NgVideoPreload.tryStart(target) { nextResolution = it }) return
         val pending = nextResolution
         detailOffer = detailToken
         val player = NgVideoBridge.begin(target)
@@ -257,7 +259,8 @@ object VideoPlay : CoroutineScope by MainScope(){
         chapterInVolumeIndex = selection.index
         if (target === VideoPlaybackBridge) target.onEpisodeResolving()
         Coroutine.async(loadScope, IO) {
-            NgVideoBridge.prepareEpisode(player, selection.chapter, source as BookSource, book, videoTempFile, detailToken, pending)
+            NgVideoBridge.prepareEpisode(player, selection.chapter, source as BookSource, book, videoTempFile,
+                detailToken, pending, listPlayback, refreshAddress)
         }.onError {
             if (isActive && (it !is CancellationException || it is TimeoutCancellationException)) {
                 player.loadError("获取资源链接出错")

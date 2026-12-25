@@ -133,11 +133,12 @@ object NgVideoBridge {
 
     internal suspend fun prepareEpisode(target: VideoPlaybackTarget, chapter: BookChapter,
         source: io.legado.app.data.entities.BookSource, book: io.legado.app.data.entities.Book, directory: File,
-        detailToken: Long? = null, pending: Deferred<NgResolvedEpisode?>? = null) {
+        detailToken: Long? = null, pending: Deferred<NgResolvedEpisode?>? = null,
+        listPlayback: Boolean = false, refreshAddress: Boolean = false) {
         val guarded = target as? Guarded ?: return
         if (!features.current(guarded.revision)) throw CancellationException("视频解析会话已失效")
         val selection = features.selected()
-        if (detailToken != null) {
+        if (!refreshAddress && detailToken != null) {
             val reused = withContext(Dispatchers.Main) {
                 NgVideoPreload.consumeDetail(detailToken, source, book, chapter, selection) { resolved, prepared ->
                     synchronized(this@NgVideoBridge) {
@@ -161,27 +162,31 @@ object NgVideoBridge {
             if (reused) return
         }
         val shared = try {
-            pending?.await()
+            if (refreshAddress) null else pending?.await()
         } catch (_: CancellationException) {
             currentCoroutineContext().ensureActive()
             null
         }
         currentCoroutineContext().ensureActive()
-        val resolved = shared ?: NgVideoEpisodeResolver.resolve(source, book, chapter, selection, directory, save = true)
+        val resolved = shared ?: NgVideoEpisodeResolver.resolve(source, book, chapter, selection, directory,
+            save = true, skipContentCache = listPlayback, refreshAddress = refreshAddress)
         withContext(Dispatchers.Main) {
             synchronized(this@NgVideoBridge) {
                 publish(guarded, resolved)
                 guarded.mapHeadData = resolved.request.headers
-                startResolved(guarded, resolved)
-                if (shared != null) AppLog.put("视频预加载：已复用下一集解析结果")
-                else AppLog.put("视频播放：已解析媒体地址，交由应用播放器播放")
+                startResolved(guarded, resolved, refreshAddress)
+                if (shared != null) {
+                    AppLog.put("视频预加载：已复用下一集解析结果")
+                } else {
+                    AppLog.put("视频播放：已解析媒体地址，交由应用播放器播放")
+                }
             }
         }
     }
 
-    private fun startResolved(target: Guarded, resolved: NgResolvedEpisode) {
+    private fun startResolved(target: Guarded, resolved: NgResolvedEpisode, resume: Boolean = false) {
         target.setUp(resolved.request.url, true, File(appCtx.externalCache, "exoplayer"), resolved.title)
-        if (VideoPlay.autoPlay) target.startPlayLogic()
+        if (resume || VideoPlay.autoPlay) target.startPlayLogic()
     }
 
     private fun publish(guarded: Guarded, resolved: NgResolvedEpisode) {

@@ -17,6 +17,7 @@ import io.legado.app.help.exoplayer.videoDiskCache
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.model.VideoPlay
 import io.legado.app.utils.MD5Utils
+import io.legado.app.integration.listresult.ListResultVideo
 import io.legado.app.integration.video.NgVideoBridge
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.features.adapter.VideoFeatures
@@ -2191,7 +2192,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
     fun restoreSpeed() = speed(selectedSpeed)
     fun next(offset: Int) = VideoPlay.upDurIndex(offset, this)
-    fun retry() = VideoPlay.startPlay(this)
+    fun retry() = VideoPlay.startPlay(this, refreshAddress = ListResultVideo.isDirectSession(VideoPlay.book))
 
     override fun onAutoCompletion() {
         finishAdPerformance()
@@ -2217,6 +2218,18 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
     override fun onSeekComplete() { mutableState.update { it.copy(seekRevision = it.seekRevision + 1) } }
     override fun onError(what: Int, extra: Int) {
+        if (ListResultVideo.isDirectSession(VideoPlay.book) &&
+            (extra == 401 || extra == 403 || extra == 404 || extra == 410)
+        ) {
+            if (playWhenReady && ListResultVideo.canRetryAddress()) {
+                saveRecoveryPosition()
+                AppLog.put("列表直达：播放地址不可用（HTTP $extra），重新解析一次")
+                VideoPlay.startPlay(this, refreshAddress = true)
+                return
+            }
+            failPlayback("播放地址不可用（HTTP $extra），请重试或切换线路")
+            return
+        }
         val recoverable = what == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
             what == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             what == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||

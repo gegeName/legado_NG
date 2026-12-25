@@ -43,6 +43,7 @@ import io.legado.app.help.source.SourceInteractionPolicy
 import io.legado.app.model.AudioPlay
 import io.legado.app.model.BookCacheManager
 import io.legado.app.model.BookCover
+import io.legado.app.integration.listresult.ListResultVideoDetails
 import io.legado.app.model.ReadBook
 import io.legado.app.model.ReadManga
 import io.legado.app.model.analyzeRule.AnalyzeUrl
@@ -672,7 +673,12 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
         var errorMessage = if (loadDetails) R.string.error_get_book_info else R.string.error_get_chapter_list
         request.onlineLoad = executeLazy(scope) {
             val storedBefore = appDb.bookDao.getBook(oldBook.bookUrl)
-            val updated = if (loadDetails) WebBook.getBookInfoAwait(source, draft, canReName) else draft
+            val updated = if (loadDetails) {
+                val handoff = if (storedBefore == null && !request.inBookshelf && !refreshSourceName) {
+                    ListResultVideoDetails.take(draft, source, canReName)
+                } else null
+                handoff ?: WebBook.getBookInfoAwait(source, draft, canReName)
+            } else draft
             // A search result can resolve to a book already on the shelf once its metadata is loaded.
             val shelfMatch = if (loadDetails && !request.inBookshelf) {
                 appDb.bookDao.getBook(updated.name, updated.author)

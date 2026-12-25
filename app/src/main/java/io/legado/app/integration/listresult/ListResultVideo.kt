@@ -14,7 +14,6 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.BookType
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
-import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.help.book.isNotShelf
@@ -25,8 +24,6 @@ import io.legado.app.help.source.getBookType
 import io.legado.app.help.video.VideoPlaybackBridge
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.app.model.VideoPlay
-import io.legado.app.model.webBook.WebBook
-import io.legado.app.ui.book.info.copyForBookInfo
 import io.legado.app.ui.book.info.keepBookInfoEdits
 import io.legado.app.ui.design.components.compose.NgCompactSettingsDivider
 import io.legado.app.ui.design.components.compose.NgFormSwitchRow
@@ -56,6 +53,8 @@ internal object ListResultVideo {
     private const val PREF_DIRECT = "openVideoDirectlyFromResults"
     private val prefs get() = appCtx.getSharedPreferences(VideoPlay.VIDEO_PREF_NAME, MODE_PRIVATE)
     private var directBook: Book? = null
+    private var sessionBook: Book? = null
+    private var addressRefreshed = false
 
     private var reuseCoverDetails = false
     private data class Launch(val inBookshelf: Boolean, val newBook: Boolean = false)
@@ -121,12 +120,22 @@ internal object ListResultVideo {
 
     fun start(intent: Intent, detailToken: Long?) {
         directBook = VideoPlay.book.takeIf { intent.getBooleanExtra(EXTRA_DIRECT, false) }
+        sessionBook = directBook
         reuseCoverDetails = directBook != null && intent.getBooleanExtra(EXTRA_NEW_BOOK, false)
         VideoPlay.startPlay(VideoPlaybackBridge, detailToken)
         if (!VideoPlay.singleUrl && (directBook == null || VideoPlay.chapter != null)) {
             VideoPlay.saveRead(VideoPlay.durChapterPos)
         }
     }
+
+    fun isDirectSession(book: Book?) = book != null && sessionBook === book
+
+    fun beginAddressAttempt(refresh: Boolean) {
+        addressRefreshed = refresh
+    }
+
+    fun canRetryAddress(): Boolean = isDirectSession(VideoPlay.book) &&
+        VideoPlay.chapter != null && !addressRefreshed
 
     fun loadMissingEpisodes(
         scope: CoroutineScope,
@@ -143,7 +152,7 @@ internal object ListResultVideo {
             var token: Long? = null
             try {
                 val (loadedBook, chapters) = withTimeout(60_000L.milliseconds) {
-                    val (updated, episodes) = withContext(IO) { fetchEpisodes(book, source, reuseDetails) }
+                    val (updated, episodes) = withContext(IO) { ListResultVideoCatalog.fetch(book, source, reuseDetails) }
                     if (VideoPlay.book !== book || directBook !== book) throw CancellationException("视频已切换")
                     if (canOverlap) token = NgVideoPreload.offerListEpisode(book, source, updated, episodes)
                     withContext(IO) {
@@ -160,6 +169,7 @@ internal object ListResultVideo {
                 }
                 if (VideoPlay.book !== book || directBook !== book) return@launch
                 VideoPlay.book = loadedBook
+                sessionBook = loadedBook
                 directBook = null
                 VideoPlay.toc = chapters
                 VideoPlay.volumes = ArrayList(chapters.filter { it.isVolume })
@@ -192,38 +202,6 @@ internal object ListResultVideo {
             }
         }
         return true
-    }
-
-    private suspend fun fetchEpisodes(book: Book, source: BookSource, reuseDetails: Boolean): Pair<Book, List<BookChapter>> {
-        suspend fun fetchDetails() = timed("详情") {
-            WebBook.getBookInfoAwait(source, book.copyForBookInfo(), canReName = false)
-        }
-        suspend fun fetchToc(input: Book) = timed("目录") {
-            check(input.bookUrl == book.bookUrl && input.origin == book.origin) { "视频来源已变更" }
-            WebBook.getChapterListAwait(source, input, resetTypeFromSource = false).getOrThrow().also { episodes ->
-                check(episodes.any { it.url.isNotBlank() && (!it.isVolume || NgVideoPreload.playableVolume(it)) }) {
-                    "没有可播放的剧集"
-                }
-                check(input.bookUrl == book.bookUrl && input.origin == book.origin) { "视频来源已变更" }
-            }
-        }
-        if (book.tocUrl.isNotBlank()) {
-            val draft = book.copyForBookInfo()
-            return draft to fetchToc(draft)
-        }
-        if (reuseDetails) ListResultVideoDetails.take(book, source)?.let { cached ->
-            try {
-                val chapters = fetchToc(cached)
-                AppLog.putDebug("列表直达：复用补封面时取得的详情")
-                return cached to chapters
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // If the cached directory address fails, refresh details normally.
-            }
-        }
-        val fresh = fetchDetails()
-        return fresh to fetchToc(fresh)
     }
 
     private suspend fun <T> timed(stage: String, block: suspend () -> T): T {
