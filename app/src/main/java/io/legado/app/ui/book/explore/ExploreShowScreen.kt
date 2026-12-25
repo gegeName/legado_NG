@@ -111,6 +111,7 @@ internal fun ExploreShowScreen(
     onLoadNext: () -> Unit,
     onRetryContent: () -> Unit,
     onOpenBook: (SearchBook) -> Unit,
+    onOpenBookDetails: (SearchBook) -> Unit,
     onShowError: (String) -> Unit
 ) {
     val kindSections = remember(state.kinds) { buildExploreKindSections(state.kinds) }
@@ -286,7 +287,7 @@ internal fun ExploreShowScreen(
                                         originCount = 0,
                                         coverBitmapCache = coverBitmapCache,
                                         onClick = { onOpenBook(book) },
-                                        onLongClick = { onOpenBook(book) },
+                                        onLongClick = { onOpenBookDetails(book) },
                                         outerHorizontalPadding = 0.dp,
                                         outerVerticalPadding = 0.dp,
                                         cardCornerRadius = 0.dp,

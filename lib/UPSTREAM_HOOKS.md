@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `settings.gradle` | 引入 lib/settings.gradle；集中模块清单 | Gradle 配置 |
 | `build.gradle` | JVM 插件与边界检查入口 | verifyFeatureBoundaries |
-| `app/build.gradle` | 只依赖 feature-api 和 adapter | app Kotlin 编译 |
+| `app/build.gradle` | 依赖 feature-api 和 adapter；列表封面及视频直达逻辑位于 app integration 包，不增加额外 sourceSet | app Kotlin 编译 |
 | `app/proguard-rules.pro` | 保留脚本响应对象的反射成员 | 仅规则登记，未做 release 打包 |
 | `app/src/main/assets/web/help/md/jsHelp.md` | 新增异次元 JS 兼容 API 帮助 | 与实际签名核对 |
 | `app/src/main/java/io/legado/app/ui/association/BookSourceImportReader.kt` | 文件/URL/文本逐条转换；普通 JSON 保留原导入与预览/保存流程 | 导入回归 |
@@ -38,10 +38,15 @@
 | `app/src/main/java/io/legado/app/help/storage/Restore.kt` | 写数据前校验条目，最终恢复配置并重建源运行时；旧备份缺失条目时原行为 | 旧备份/未来条目 |
 
 | 视频宿主文件 | 职责与默认行为 | 回归 |
+| `app/src/main/java/io/legado/app/integration/listresult/` | 集中承载发现/搜索缺图详情补全、请求去重与退避、视频列表直达策略；页面保持薄调用 | 封面规则/网络限制/默认图/视频开关/普通结果回退 |
 | --- | --- | --- |
+| `app/src/main/java/io/legado/app/ui/book/search/SearchResultCard.kt` | 发现和搜索共用封面卡片；仅缺地址时委托详情取图 | 已有封面/默认图/缓存/列表滚动 |
+| `app/src/main/java/io/legado/app/ui/book/search/SearchActivity.kt` | 搜索结果点击委托视频直达策略；书架结果和长按不变 | 开关关闭/视频/普通书籍 |
+| `app/src/main/java/io/legado/app/ui/book/explore/ExploreShowActivity.kt` | 发现结果打开入口委托视频直达策略 | 开关关闭/视频/普通书籍 |
+| `app/src/main/java/io/legado/app/ui/config/GeneralConfigScreen.kt` | 通用视频设置挂载视频直达开关 | 默认关闭与持久化 |
 | `app/src/main/java/io/legado/app/ui/book/info/BookInfoActivity.kt` | 详情页目录发布后委托预加载，播放时传递一次性交接标识，离页取消未交接任务 | 首集/续播/离页取消 |
 | `app/src/main/java/io/legado/app/ui/association/ImportBookSourceViewModel.kt` | 汇总书源规则导入异常并记录跳过原因 | 部分书源被拒时继续导入 |
-| `app/src/main/java/io/legado/app/model/VideoPlay.kt` | 每次解析捕获会话版本；单链接、订阅、选集在独立规则拦截上下文中解析；选集解析委托共用入口，接手详情页解析任务或预开的下一集；新源清理旧任务 | 迟到回调/清晰度位置恢复/规则禁止网页跳转/预加载接管 |
+| `app/src/main/java/io/legado/app/model/VideoPlay.kt` | 每次解析捕获会话版本；单链接、订阅、选集在独立规则拦截上下文中解析；选集解析委托共用入口，接手详情页解析任务或预开的下一集；新源清理旧任务；视频直达无目录时委托列表接入补齐 | 迟到回调/清晰度位置恢复/规则禁止网页跳转/预加载接管 |
 | `app/src/main/java/io/legado/app/integration/video/NgVideoEpisodeResolver.kt` | 共用剧集解析入口传播扩展错误，避免对内部章节地址继续通用嗅探；普通规则源保留章节地址回退 | 扩展原始错误/应用 Kotlin 编译 |
 | `app/src/main/java/io/legado/app/integration/video/NgVideoLoadControl.kt` | 显式转发 Media3 LoadControl 生命周期、回退缓冲与起播方法，仅加载决策叠加备用预算 | 真实 ExoPlayer 初始化/生命周期/备用预算与接管 |
 | `app/src/main/java/io/legado/app/help/exoplayer/PlaybackResources.kt` | 为音频播放与视频缓存提供应用上下文和网络客户端，按进程共享 | 音频下载/播放缓存/预览复用 |
@@ -49,7 +54,7 @@
 | `app/src/main/java/io/legado/app/help/video/VideoPlaybackBridge.kt` | 接入 video-playback 的时间轴预览、广告采样和预览播放器，委托 video-support 监测停滞/恢复预算，video-preload 管理下一集和加载提示防闪烁；video-ad-skip 合并点播广告标记、画面倒计时和手动标记，支持跳过、提示和撤销；只读转发现有广告证据给库内诊断 | 起播/断流/连续播放/广告区间/换线隔离/播放器接管 |
 | `app/src/main/java/io/legado/app/ui/video/VideoRenderHost.kt` | 使用 video-playback 的弹幕解析和绘制适配 | 弹幕加载与释放 |
 | `app/src/main/java/io/legado/app/ui/video/VideoSettings.kt` | NG 设置入口委托清晰度、效果和预开下一集和详情页预加载开关；点播广告识别开关和手动标记；打开库内本地文字规则管理 | NG 主题/设置/广告时间标记 |
-| `app/src/main/java/io/legado/app/ui/video/VideoPlayerActivity.kt` | 接收详情页交接标识；首次组合前确定页面模式；全屏立即请求横屏，竖屏入口请求竖屏，不等待视频尺寸；全屏使用黑色窗口底色、透明系统栏与浅色图标，退出恢复窗口方向、主题背景、系统栏对比度和分隔线配置 | 初始化/手动切换/全屏/横竖屏/返回窗口 |
+| `app/src/main/java/io/legado/app/ui/video/VideoPlayerActivity.kt` | 接收详情页交接标识或列表直达标识；首次组合前确定页面模式；全屏立即请求横屏，竖屏入口请求竖屏，不等待视频尺寸；全屏使用黑色窗口底色、透明系统栏与浅色图标，退出恢复窗口方向、主题背景、系统栏对比度和分隔线配置 | 初始化/手动切换/全屏/横竖屏/返回窗口 |
 | `app/src/main/java/io/legado/app/ui/video/VideoPlayerScreen.kt` | 窗口控件容器固定 16:9，视频和字幕在内部按真实比例适配；广告跳过提示和限时撤销入口 | 初始化/切集/字幕/全屏/安全区/缓冲提示/广告跳过 |
 | `app/src/main/java/io/legado/app/ui/video/VideoFloatingContent.kt` | 小窗显示加载提示、疑似广告和撤销入口；字幕/恢复保留原始缓冲状态 | 小窗/后台移交 |
 

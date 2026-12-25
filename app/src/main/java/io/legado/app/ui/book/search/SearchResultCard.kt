@@ -33,9 +33,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +71,7 @@ import com.bumptech.glide.request.transition.Transition
 import io.legado.app.R
 import io.legado.app.constant.AppPattern
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.integration.listresult.listResultCover
 import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.theme.accentColor
 import io.legado.app.lib.theme.backgroundColor
@@ -331,6 +334,7 @@ internal fun SearchBookCover(
     val cleanAuthor = remember(book.author) {
         book.author.replace(AppPattern.bdRegex, "").trim()
     }
+    val coverUrl = listResultCover(book)
     val defaultSeed = remember(cleanName, cleanAuthor) {
         listOf(cleanName, cleanAuthor).filter { it.isNotEmpty() }.joinToString("\u0000")
             .ifEmpty { book.coverUrl }
@@ -348,27 +352,34 @@ internal fun SearchBookCover(
                 ?: drawable.toBitmap(widthPx, heightPx).asImageBitmap()
         }
     }
-    var cover by remember(book.coverUrl, defaultSeed, widthPx, heightPx, isNightTheme) {
+    var cover by remember(book.origin, book.bookUrl, widthPx, heightPx, isNightTheme) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    var showNameOverlay by remember(book.coverUrl, defaultSeed) {
+    var showNameOverlay by remember(book.origin, book.bookUrl) {
         mutableStateOf(BookCover.drawBookName)
+    }
+    val latestDefaultBitmap by rememberUpdatedState(defaultBitmap)
+
+    LaunchedEffect(defaultBitmap) {
+        if (cover == null) cover = defaultBitmap
     }
 
     DisposableEffect(
         context,
-        book.coverUrl,
+        coverUrl,
         book.origin,
-        defaultSeed,
         widthPx,
         heightPx,
-        defaultBitmap,
         AppConfig.loadCoverOnlyWifi,
         AppConfig.useDefaultCover
     ) {
-        cover = defaultBitmap
-        showNameOverlay = BookCover.drawBookName
-        if (AppConfig.useDefaultCover || defaultBitmap == null) {
+        if (cover == null) cover = latestDefaultBitmap
+        if (AppConfig.useDefaultCover) {
+            cover = latestDefaultBitmap
+            showNameOverlay = BookCover.drawBookName
+            onDispose { }
+        } else if (coverUrl.isNullOrBlank()) {
+            if (cover == null) showNameOverlay = BookCover.drawBookName
             onDispose { }
         } else {
             val target = object : CustomTarget<Drawable>(widthPx, heightPx) {
@@ -381,22 +392,23 @@ internal fun SearchBookCover(
                 }
 
                 override fun onLoadFailed(errorDrawable: Drawable?) {
-                    cover = defaultBitmap
-                    showNameOverlay = BookCover.drawBookName
+                    if (cover == null) {
+                        cover = latestDefaultBitmap
+                        showNameOverlay = BookCover.drawBookName
+                    }
                 }
 
                 override fun onLoadCleared(placeholder: Drawable?) = Unit
             }
             BookCover.load(
                 context = context,
-                path = book.coverUrl,
+                path = coverUrl,
                 loadOnlyWifi = AppConfig.loadCoverOnlyWifi,
                 sourceOrigin = book.origin
             ).override(widthPx, heightPx).into(target)
             onDispose { Glide.with(context).clear(target) }
         }
     }
-
     Box(modifier.clip(RoundedCornerShape(coverRadius))) {
         cover?.let { bitmap ->
             Image(

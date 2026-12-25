@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.edit
 import io.legado.app.R
 import io.legado.app.integration.video.NgResolvedEpisode
+import io.legado.app.integration.listresult.ListResultVideo
 import io.legado.app.integration.video.NgVideoBridge
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.app.constant.AppLog
@@ -248,6 +249,7 @@ object VideoPlay : CoroutineScope by MainScope(){
         val selection = videoEpisode(episodes.orEmpty(), durVolume, chapterInVolumeIndex, NgVideoPreload::playableVolume)
         chapter = selection?.chapter
         if (selection == null) {
+            if (source is BookSource && ListResultVideo.loadMissingEpisodes(loadScope, book, source, target, player)) return
             player.loadError("未找到章节")
             appCtx.toastOnUi("未找到章节")
             return

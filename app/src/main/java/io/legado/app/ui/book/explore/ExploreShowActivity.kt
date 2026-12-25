@@ -16,6 +16,7 @@ import io.legado.app.R
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.help.config.AppConfig
+import io.legado.app.integration.listresult.ListResultVideo
 import io.legado.app.ui.book.info.BookInfoActivity
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.main.explore.ExploreInfoStore
@@ -66,7 +67,8 @@ class ExploreShowActivity :
                     onJumpToPage = viewModel::navigateToPage,
                     onLoadNext = viewModel::loadNextPage,
                     onRetryContent = viewModel::retryContent,
-                    onOpenBook = ::showBookInfo,
+                    onOpenBook = { book -> ListResultVideo.open(this, book) { showBookInfo(book) } },
+                    onOpenBookDetails = ::showBookInfo,
                     onShowError = { showDialogFragment(TextDialog("ERROR", it)) }
                 )
                 pagePickerPage?.let { currentPage ->

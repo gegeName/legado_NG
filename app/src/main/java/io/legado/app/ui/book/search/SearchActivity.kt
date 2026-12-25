@@ -31,6 +31,7 @@ import io.legado.app.help.ai.AgentModeEntryContext
 import io.legado.app.help.ai.AgentModeRegistry
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.about.NetworkLogDialog
+import io.legado.app.integration.listresult.ListResultVideo
 import io.legado.app.ui.book.info.BookInfoActivity
 import io.legado.app.ui.book.source.manage.BookSourceActivity
 import io.legado.app.ui.config.AiChatActivity
@@ -117,9 +118,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
                     onBookshelfBookClick = { book ->
                         showBookInfo(book.name, book.author, book.bookUrl)
                     },
-                    onBookClick = { book ->
-                        showBookInfo(book.name, book.author, book.bookUrl)
-                    },
+                    onBookClick = { book -> ListResultVideo.open(this, book) { showBookInfo(book.name, book.author, book.bookUrl) } },
                     onBookLongClick = viewModel::showAllSources,
                     isInBookshelf = viewModel::isInBookShelf,
                     onClearHistory = ::alertClearHistory,

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.ui.design.components.NgSettingsTrailing
+import io.legado.app.integration.listresult.ListResultVideo
 import io.legado.app.ui.design.components.compose.NgCompactSettingsDivider
 import io.legado.app.ui.design.components.compose.NgExpandableSettingsItem
 import io.legado.app.ui.design.components.compose.NgFormSwitchGroup
@@ -217,6 +218,7 @@ private fun GeneralVideoSettingsItem(
                 onCheckedChange = onFullBottomProgressChanged,
                 variant = NgFormSwitchRowVariant.GROUPED,
             )
+            ListResultVideo.Setting()
             NgCompactSettingsDivider()
             Row(
                 modifier = Modifier

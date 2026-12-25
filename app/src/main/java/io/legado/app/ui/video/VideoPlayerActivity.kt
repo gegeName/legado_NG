@@ -83,6 +83,7 @@ import android.provider.Settings
 import androidx.compose.runtime.*
 import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.help.video.VideoPlaybackBridge
+import io.legado.app.integration.listresult.ListResultVideo
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.components.compose.NgDialog
@@ -222,7 +223,7 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (!intent.hasExtra(NgVideoPreload.DETAIL_TOKEN)) return
+        if (!intent.hasExtra(NgVideoPreload.DETAIL_TOKEN) && !intent.hasExtra(ListResultVideo.EXTRA_DIRECT)) return
         setIntent(intent)
         if (!startFromIntent(intent)) {
             super.finish()
@@ -256,8 +257,7 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
             detailToken?.let(NgVideoPreload::discardDetailOffer)
             return false
         }
-        VideoPlay.startPlay(VideoPlaybackBridge, detailToken)
-        if (!VideoPlay.singleUrl) VideoPlay.saveRead(VideoPlay.durChapterPos)
+        ListResultVideo.start(intent, detailToken)
         return true
     }
 
