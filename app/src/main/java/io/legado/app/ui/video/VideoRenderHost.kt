@@ -1,6 +1,7 @@
 package io.legado.app.ui.video
 
 import android.content.Context
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
@@ -8,6 +9,7 @@ import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import io.legado.app.help.video.VideoPlaybackBridge
@@ -32,13 +34,16 @@ import kotlin.math.abs
 /** Only the output texture and danmaku renderer are Views; all controls live in Compose. */
 @Composable
 fun VideoRenderHost(owner: Any, state: VideoPlaybackState, danmakuVisible: Boolean,
-                    modifier: Modifier = Modifier, allowDanmaku: Boolean = true) {
+                    modifier: Modifier = Modifier, allowDanmaku: Boolean = true,
+                    videoModifier: Modifier = Modifier.fillMaxSize()) {
+    val rotation by rememberUpdatedState(state.rotation)
     Box(modifier) {
-        AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+        AndroidView(modifier = videoModifier.align(Alignment.Center), factory = { context ->
             TextureView(context).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     private var output: Surface? = null
                     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                        updateVideoRotation(rotation, width, height)
                         var lastAdSample = texture.timestamp
                         var lastPreviewSample = texture.timestamp
                         fun capture(maxEdge: Int): android.graphics.Bitmap? {
@@ -70,6 +75,7 @@ fun VideoRenderHost(owner: Any, state: VideoPlaybackState, danmakuVisible: Boole
                         }
                     }
                     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+                        updateVideoRotation(rotation, width, height)
                         output?.let { VideoPlaybackBridge.resize(owner, it, width, height) }
                     }
                     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
@@ -81,19 +87,22 @@ fun VideoRenderHost(owner: Any, state: VideoPlaybackState, danmakuVisible: Boole
                 }
             }
         }, update = { texture ->
-            val width = texture.width.toFloat()
-            val height = texture.height.toFloat()
-            if (width > 0 && height > 0) {
-                val matrix = android.graphics.Matrix()
-                matrix.postRotate(state.rotation.toFloat(), width / 2, height / 2)
-                if (state.rotation % 180 != 0) matrix.postScale(width / height, height / width, width / 2, height / 2)
-                texture.setTransform(matrix)
-            }
+            texture.updateVideoRotation(state.rotation, texture.width, texture.height)
         })
         if (allowDanmaku && (VideoPlay.danmakuFile != null || !VideoPlay.danmakuStr.isNullOrBlank())) {
             key(state.mediaRevision) { VideoDanmaku(state, danmakuVisible) }
         }
     }
+}
+
+private fun TextureView.updateVideoRotation(rotation: Int, width: Int, height: Int) {
+    if (width <= 0 || height <= 0) return
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val matrix = Matrix()
+    matrix.postRotate(rotation.toFloat(), w / 2, h / 2)
+    if (rotation % 180 != 0) matrix.postScale(w / h, h / w, w / 2, h / 2)
+    setTransform(matrix)
 }
 
 @Composable

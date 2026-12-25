@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -105,13 +106,22 @@ fun VideoPlayerScreen(
         val edgeControlInsets = if (landscape) WindowInsets(0, 0, 0, 0) else controlInsets
         // 控件容器不依赖异步视频尺寸；真实比例只影响内部画面，初始化和切集时不挤动下方内容。
         val playerHeight = if (windowed) (maxWidth * 9 / 16).coerceAtMost(maxHeight / 2) else maxHeight
-        val fitWidth = minOf(maxWidth, playerHeight * state.aspect)
+        val aspect = state.aspect
+        val portraitVideo = state.width > 0 && state.height > 0 && aspect < 1f
+        val fillPortrait = mode == VideoPresentation.IMMERSIVE && !landscape && portraitVideo
+        val fitWidth = minOf(maxWidth, playerHeight * aspect)
+        val frameWidth = if (fillPortrait) maxWidth else fitWidth
+        val frameHeight = if (fillPortrait) playerHeight else fitWidth / aspect
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(playerHeight).background(Color.Black)) {
-                VideoRenderHost(owner, state, danmaku,
-                    Modifier.align(Alignment.Center).width(fitWidth).height(fitWidth / state.aspect))
-                NgVideoCaptions(Modifier.align(Alignment.Center).width(fitWidth).height(fitWidth / state.aspect)
-                    .windowInsetsPadding(controlInsets))
+                val frame = Modifier.align(Alignment.Center).size(frameWidth, frameHeight)
+                val videoModifier = if (fillPortrait) {
+                    // Cover the viewport uniformly; crop the overflow, not the video's aspect ratio.
+                    val videoWidth = maxOf(frameWidth, frameHeight * aspect)
+                    Modifier.requiredSize(videoWidth, videoWidth / aspect)
+                } else Modifier.fillMaxSize()
+                VideoRenderHost(owner, state, danmaku, frame.clipToBounds(), videoModifier = videoModifier)
+                NgVideoCaptions(frame.windowInsetsPadding(controlInsets))
                 Box(Modifier.matchParentSize()) {
                     Box(Modifier.matchParentSize()) {
                         VideoGestureLayer(state, mode, locked, enabled = panel.isEmpty() && !more,
@@ -137,7 +147,7 @@ fun VideoPlayerScreen(
                                 "${if (state.prepared) "已就绪" else "正在连接"} · ${if (state.speed == 1f) "原速" else "${state.speed}×"}",
                                 color = Color.White.copy(alpha = .72f), fontSize = 11.sp,
                                 modifier = Modifier.padding(end = 8.dp), maxLines = 1)
-                            if (mode == VideoPresentation.IMMERSIVE && !locked) VideoIcon(R.drawable.ic_fullscreen, "全屏",
+                            if (mode == VideoPresentation.IMMERSIVE && !locked) VideoIcon(R.drawable.ic_fullscreen, "横屏全屏",
                                 { onMode(VideoPresentation.FULLSCREEN) })
                             if (!locked) Box {
                                 VideoIcon(R.drawable.ic_more_vert, "更多", { more = true })
@@ -173,7 +183,9 @@ fun VideoPlayerScreen(
                                         VideoIcon(if (state.playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_24dp,
                                             if (state.playing) "暂停" else if (state.ended) "重播" else "播放", { VideoPlaybackBridge.toggle(); interaction++ })
                                         Box(Modifier.weight(1f)) { VideoProgress(state, { interaction++ }, { scrubbing = it }) }
-                                        VideoIcon(R.drawable.ic_fullscreen, "全屏", { onMode(VideoPresentation.FULLSCREEN) })
+                                        VideoIcon(R.drawable.ic_fullscreen, "全屏", {
+                                            onMode(if (portraitVideo) VideoPresentation.IMMERSIVE else VideoPresentation.FULLSCREEN)
+                                        })
                                     }
                                 } else VideoProgress(state, { interaction++ }, { scrubbing = it })
                                 if (mode == VideoPresentation.IMMERSIVE) {
@@ -307,7 +319,7 @@ fun VideoPlayerScreen(
                         if (VideoPlay.rssStar != null) "已收藏" else "收藏", ink) { onAction(R.id.menu_rss_star) }
                     VideoAction(R.drawable.ic_read_aloud_speed, if (state.speed == 1f) "倍速" else "${state.speed}×", ink,
                         enabled = state.prepared) { panel = "speed" }
-                    VideoAction(R.drawable.ic_video_portrait, "竖屏", ink) { onMode(VideoPresentation.IMMERSIVE) }
+                    VideoAction(R.drawable.ic_video_portrait, "竖屏全屏", ink) { onMode(VideoPresentation.IMMERSIVE) }
                     if (VideoPlay.danmakuFile != null || !VideoPlay.danmakuStr.isNullOrBlank()) {
                         VideoAction(R.drawable.ic_video_danmaku, if (danmaku) "关弹幕" else "开弹幕", ink) { danmaku = !danmaku; VideoPlay.danmakuShow = danmaku }
                     }

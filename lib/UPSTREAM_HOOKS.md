@@ -55,8 +55,8 @@
 | `app/src/main/java/io/legado/app/help/video/VideoPlaybackBridge.kt` | 接入 video-playback 的时间轴预览、广告采样和预览播放器，委托 video-support 监测停滞/恢复预算，video-preload 管理下一集和加载提示防闪烁；video-ad-skip 合并点播广告标记、画面倒计时和手动标记，支持跳过、提示和撤销；只读转发现有广告证据给库内诊断；直达地址被拒时保留进度并重新解析一次 | 起播/断流/连续播放/广告区间/换线隔离/播放器接管 |
 | `app/src/main/java/io/legado/app/ui/video/VideoRenderHost.kt` | 使用 video-playback 的弹幕解析和绘制适配 | 弹幕加载与释放 |
 | `app/src/main/java/io/legado/app/ui/video/VideoSettings.kt` | NG 设置入口委托清晰度、效果和预开下一集和详情页预加载开关；点播广告识别开关和手动标记；打开库内本地文字规则管理 | NG 主题/设置/广告时间标记 |
-| `app/src/main/java/io/legado/app/ui/video/VideoPlayerActivity.kt` | 接收详情页交接标识或列表直达标识；首次组合前确定页面模式；全屏立即请求横屏，竖屏入口请求竖屏，不等待视频尺寸；全屏使用黑色窗口底色、透明系统栏与浅色图标，退出恢复窗口方向、主题背景、系统栏对比度和分隔线配置 | 初始化/手动切换/全屏/横竖屏/返回窗口 |
-| `app/src/main/java/io/legado/app/ui/video/VideoPlayerScreen.kt` | 窗口控件容器固定 16:9，视频和字幕在内部按真实比例适配；广告跳过提示和限时撤销入口 | 初始化/切集/字幕/全屏/安全区/缓冲提示/广告跳过 |
+| `app/src/main/java/io/legado/app/ui/video/VideoPlayerActivity.kt` | 接收详情页交接标识或列表直达标识；首次组合前确定页面模式；显式竖屏／横屏入口锁定对应方向，窗口全屏键按已知视频比例选方向；全屏使用黑色窗口底色、透明系统栏与浅色图标，退出恢复窗口方向、主题背景、系统栏对比度和分隔线配置 | 初始化/手动切换/全屏/横竖屏/返回窗口 |
+| `app/src/main/java/io/legado/app/ui/video/VideoPlayerScreen.kt` | 窗口控件容器固定 16:9；竖屏全屏下竖屏视频按真实比例居中铺满，横屏片段等比完整显示，字幕留在可见区；广告跳过提示和限时撤销入口 | 初始化/切集/字幕/全屏/安全区/缓冲提示/广告跳过 |
 | `app/src/main/java/io/legado/app/ui/video/VideoFloatingContent.kt` | 小窗显示加载提示、疑似广告和撤销入口；字幕/恢复保留原始缓冲状态 | 小窗/后台移交 |
 
 | 扩展接入宿主文件 | 职责与默认行为 | 回归 |
