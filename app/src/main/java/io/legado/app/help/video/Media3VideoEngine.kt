@@ -27,6 +27,7 @@ import io.legado.app.integration.video.NgVideoLoadControl
 import io.legado.app.model.VideoPlay
 import io.legado.features.api.video.PlaybackRequest
 import io.legado.features.preload.StandbyBufferBudget
+import io.legado.features.playback.AdaptiveVideoRenderersFactory
 import io.legado.features.playback.AdPreviewEntityTag
 import io.legado.features.playback.AdPreviewSegments
 import io.legado.features.playback.PlaybackAdAudio
@@ -302,7 +303,7 @@ internal class Media3VideoEngine {
         standbyBudget = budget
         val loadControl = NgVideoLoadControl(baseLoadControl, budget)
         val audio = PlaybackAdAudio().also { adAudio = it }
-        val renderers = object : DefaultRenderersFactory(appCtx) {
+        val renderers = object : AdaptiveVideoRenderersFactory(appCtx) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? =
                 super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)?.let { audio.wrap(it) }
         }.setEnableDecoderFallback(VideoPlay.decoderFallback)
@@ -385,7 +386,8 @@ internal class Media3VideoEngine {
         created.repeatMode = if (loop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
         if (!warmup) NgVideoBridge.enhance(created)
         NgVideoBridge.selectAudio(created, request)
-        setDisplay(output, outputWidth, outputHeight)
+        created.setVideoSurface(output)
+        updateVideoOutputResolution(created)
         created.setMediaSource(NgVideoBridge.source(appCtx, playbackSources.createMediaSource(item), request), startPositionMs.coerceAtLeast(0))
         created.playWhenReady = playWhenReady
         if (warmup) created.volume = 0f
@@ -412,16 +414,19 @@ internal class Media3VideoEngine {
     }
 
     fun setDisplay(surface: Surface?, width: Int = 0, height: Int = 0) {
+        val surfaceChanged = output !== surface
+        val sizeChanged = outputWidth != width || outputHeight != height
         output = surface
         outputWidth = width
         outputHeight = height
         val current = player ?: return
-        current.setVideoSurface(surface)
-        updateVideoOutputResolution(current)
+        // Rebinding the same raw Surface makes Media3 send an unknown size (-1 x -1) again.
+        if (surfaceChanged) current.setVideoSurface(surface)
+        if (surfaceChanged || sizeChanged) updateVideoOutputResolution(current)
     }
 
     private fun updateVideoOutputResolution(current: ExoPlayer) {
-        if (outputWidth > 0 && outputHeight > 0) {
+        if (output != null && outputWidth > 0 && outputHeight > 0) {
             for (index in 0 until current.rendererCount) if (current.getRendererType(index) == C.TRACK_TYPE_VIDEO) {
                 current.createMessage(current.getRenderer(index)).setType(Renderer.MSG_SET_VIDEO_OUTPUT_RESOLUTION)
                     .setPayload(Size(outputWidth, outputHeight)).send()
