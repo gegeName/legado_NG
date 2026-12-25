@@ -12,7 +12,6 @@ import io.legado.app.data.entities.SearchBook
 import io.legado.app.help.CacheManager
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.source.SourceInteractionPolicy
-import io.legado.app.model.webBook.WebBook
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.isWifiConnect
 import kotlinx.coroutines.Dispatchers.IO
@@ -49,7 +48,7 @@ private suspend fun loadListCover(result: SearchBook, wifiOnly: Boolean): String
             withTimeoutOrNull(15_000L.milliseconds) {
                 val source = appDb.bookSourceDao.getBookSource(result.origin) ?: return@withTimeoutOrNull null
                 withContext(SourceInteractionPolicy(blockDialogs = true, blockMediaLaunches = true, throwOnBlocked = true)) {
-                    WebBook.getBookInfoAwait(source, result.toBook(), canReName = false).coverUrl
+                    ListResultVideoDetails.forCover(source, result).coverUrl
                 }
             }
         },

@@ -115,6 +115,17 @@ internal object NgVideoPreload {
             })
     }
 
+    fun offerListEpisode(owner: Any, source: BookSource, book: Book, chapters: List<BookChapter>): Long? {
+        if (!VideoPlay.autoPlay) return null
+        val (key, chapter) = detailTarget(source, book, chapters) ?: return null
+        val bookCopy = snapshotBook(book)
+        val chapterCopy = chapter.copy(variable = key.episode.variables)
+        detail.start(owner, key,
+            resolve = { resolve(key.episode.sourceVersion, bookCopy, chapterCopy, key.episode.selection) },
+            prepare = { null })
+        return detail.offer(owner, key)
+    }
+
     fun offerDetail(owner: Any, source: BookSource?, book: Book, chapters: List<BookChapter>): Long? =
         detailTarget(source, book, chapters)?.let { detail.offer(owner, it.first) }
 

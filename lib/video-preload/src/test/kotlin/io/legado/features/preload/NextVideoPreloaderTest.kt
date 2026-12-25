@@ -18,6 +18,29 @@ class NextVideoPreloaderTest {
         fun close() { loader.clear(); scope.cancel() }
     }
 
+    @Test
+    fun immediateOfferResolvesWhileDirectoryIsBeingSaved() = runBlocking {
+        val owner = Any()
+        val handoff = VideoPreloadHandoff<String, String, String>(this, VideoPreloadPolicy(debounceMs = 10_000),
+            expiresAt = { null }, usable = { true }, release = {})
+        val resolving = CompletableDeferred<Unit>()
+        val media = CompletableDeferred<String>()
+        handoff.start(owner, "episode", resolve = {
+            resolving.complete(Unit)
+            media.await()
+        }, prepare = { error("A list launch only reuses the media address") })
+        val token = checkNotNull(handoff.offer(owner, "episode"))
+        withTimeout(2_000) { resolving.await() }
+        media.complete("media")
+        assertTrue(withTimeout(2_000) {
+            handoff.consume(token, "episode") { address, player ->
+                assertEquals("media", address)
+                assertNull(player)
+                false
+            }
+        })
+    }
+
     @Test fun stablePlaybackPreparesOnlyOnePlayerAndTakeTransfersOwnership() {
         val f = Fixture()
         try {

@@ -38,7 +38,7 @@
 | `app/src/main/java/io/legado/app/help/storage/Restore.kt` | 写数据前校验条目，最终恢复配置并重建源运行时；旧备份缺失条目时原行为 | 旧备份/未来条目 |
 
 | 视频宿主文件 | 职责与默认行为 | 回归 |
-| `app/src/main/java/io/legado/app/integration/listresult/` | 集中承载发现/搜索缺图详情补全、请求去重与退避、视频列表直达策略；页面保持薄调用 | 封面规则/网络限制/默认图/视频开关/普通结果回退 |
+| `app/src/main/java/io/legado/app/integration/listresult/` | 集中承载发现/搜索缺图详情补全、请求去重与退避、视频列表直达策略；首次打开短时复用补封面的详情，首集解析与目录保存并行；页面保持薄调用 | 封面规则/网络限制/默认图/视频开关/普通结果回退 |
 | --- | --- | --- |
 | `app/src/main/java/io/legado/app/ui/book/search/SearchResultCard.kt` | 发现和搜索共用封面卡片；仅缺地址时委托详情取图 | 已有封面/默认图/缓存/列表滚动 |
 | `app/src/main/java/io/legado/app/ui/book/search/SearchActivity.kt` | 搜索结果点击委托视频直达策略；书架结果和长按不变 | 开关关闭/视频/普通书籍 |
