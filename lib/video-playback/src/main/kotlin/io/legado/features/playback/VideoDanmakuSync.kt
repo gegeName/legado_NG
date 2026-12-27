@@ -3,10 +3,14 @@ package io.legado.features.playback
 import android.os.SystemClock
 import master.flame.danmaku.danmaku.model.AbsDanmakuSync
 
-const val DEFAULT_DANMAKU_SCROLL_DURATION_FACTOR = 2.2f
+const val DEFAULT_DANMAKU_SCROLL_DURATION_FACTOR = VideoDanmakuSync.DEFAULT_SCROLL_DURATION_FACTOR
 
 /** Corrects the timeline using DFM's soft sync, which keeps the already visible comments moving. */
 class VideoDanmakuSync(private val nowMs: () -> Long = SystemClock::uptimeMillis) : AbsDanmakuSync() {
+    companion object {
+        const val DEFAULT_SCROLL_DURATION_FACTOR = 2.2f
+    }
+
     @Volatile
     private var sample = Sample(0, 0, 1f, false)
 

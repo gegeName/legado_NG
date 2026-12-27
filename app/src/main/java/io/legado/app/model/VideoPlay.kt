@@ -25,7 +25,7 @@ import io.legado.app.help.CacheManager
 import io.legado.app.help.book.update
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.video.VideoPlaybackBridge
-import io.legado.features.playback.DEFAULT_DANMAKU_SCROLL_DURATION_FACTOR
+import io.legado.features.playback.VideoDanmakuSync
 import io.legado.features.playback.VideoPlaybackTarget
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.rss.Rss
@@ -103,7 +103,7 @@ object VideoPlay : CoroutineScope by MainScope(){
             videoPrefs.edit { putBoolean("fullBottomProgressBar", value) }
         }
     /**  弹幕滚动速度  **/
-    var danmakuSpeed = DEFAULT_DANMAKU_SCROLL_DURATION_FACTOR
+    var danmakuSpeed = VideoDanmakuSync.DEFAULT_SCROLL_DURATION_FACTOR
     /**  锁屏  **/
     var lockCurScreen = false
     /**  竖屏视频  **/

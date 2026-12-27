@@ -463,7 +463,8 @@ private fun RuleList(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f)) {
                                 Text(rule.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                RuleSupportingText("${rule.id} · ${if (rule.enabled) "已启用" else "已停用"} · 连续 ${rule.minConsecutiveFrames} 帧")
+                                RuleSupportingText("${rule.id} · ${if (rule.enabled) "已启用" else "已停用"} · 连续 ${rule.minConsecutiveFrames} 帧" +
+                                    (rule.adDurationSeconds?.let { " · 广告 ${it} 秒" } ?: ""))
                             }
                             Switch(
                                 checked = rule.enabled,
@@ -505,6 +506,7 @@ private fun RuleEditor(
     var scope by remember(original) { mutableStateOf(original?.scope ?: UserAdTextScope.CENTER) }
     var enabled by remember(original) { mutableStateOf(original?.enabled ?: true) }
     var minConsecutiveFrames by remember(original) { mutableStateOf(original?.minConsecutiveFrames ?: 1) }
+    var adDurationSeconds by remember(original) { mutableStateOf(original?.adDurationSeconds?.toString().orEmpty()) }
 
     RuleDialogContent(title = if (original == null) "新建规则" else "编辑规则", notice = notice, actions = {
         OutlinedButton(onCancel, Modifier.weight(1f), enabled = !busy) { Text("取消") }
@@ -515,11 +517,12 @@ private fun RuleEditor(
                     id.trim(), name.trim(), enabled, mode,
                     if (original != null && terms == oldTerms) original.terms else terms.lines().map(String::trim).filter(String::isNotEmpty),
                     if (original != null && exclude == oldExclude) original.exclude else exclude.lines().map(String::trim).filter(String::isNotEmpty),
-                    scope, minConsecutiveFrames,
+                    scope, minConsecutiveFrames, adDurationSeconds.toIntOrNull(),
                 ))
             },
             modifier = Modifier.weight(1f),
-            enabled = !busy && name.isNotBlank() && id.isNotBlank() && terms.isNotBlank(),
+            enabled = !busy && name.isNotBlank() && id.isNotBlank() && terms.isNotBlank() &&
+                (adDurationSeconds.isBlank() || adDurationSeconds.toIntOrNull()?.let { it in 1..1_800 } == true),
         ) { Text("保存") }
     }) {
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy,
@@ -530,6 +533,11 @@ private fun RuleEditor(
         OutlinedTextField(terms, { terms = it }, Modifier.fillMaxWidth(), enabled = !busy,
             label = { Text("匹配词") }, minLines = 2, maxLines = 5,
             supportingText = { Text("每行一个，最多 ${UserAdTextRuleParser.MAX_TERMS} 个，按字面匹配。") })
+        OutlinedTextField(adDurationSeconds, { value ->
+            if (value.isEmpty() || value.all(Char::isDigit)) adDurationSeconds = value
+        }, Modifier.fillMaxWidth(), enabled = !busy,
+            label = { Text("广告时长（秒，可选）") }, singleLine = true,
+            supportingText = { Text("填写后命中规则即按规则起点 + 时长直接跳过，不再检测广告结束；留空则沿用自动检测。范围 1–1800 秒。") })
         OutlinedTextField(exclude, { exclude = it }, Modifier.fillMaxWidth(), enabled = !busy,
             label = { Text("排除词（可选）") }, minLines = 2, maxLines = 5,
             supportingText = { Text("每行一个；出现排除词时不命中：任一词/全部词按块，过半关键词按整帧所选范围。") })

@@ -20,6 +20,7 @@ data class UserAdTextRule(
     val exclude: List<String>,
     val scope: UserAdTextScope,
     val minConsecutiveFrames: Int,
+    val adDurationSeconds: Int? = null,
 )
 
 enum class UserAdTextMatchMode { ANY, ALL, MAJORITY }
@@ -46,6 +47,7 @@ data class UserAdTextRuleMatch(
     val matchedTermIndices: Set<Int> = emptySet(),
     val startMs: Long = positionMs,
     val matchedTerms: Set<String> = emptySet(),
+    val adDurationSeconds: Int? = null,
 )
 
 class UserAdTextRuleFormatException(
@@ -96,7 +98,7 @@ object UserAdTextRuleParser {
         val rules = rawRules.mapIndexed { index, value ->
             val path = "rules[$index]"
             val fields = value.asObject(path)
-            fields.onlyKeys(setOf("id", "name", "enabled", "match", "scope", "minConsecutiveFrames"), path)
+            fields.onlyKeys(setOf("id", "name", "enabled", "match", "scope", "minConsecutiveFrames", "adDurationSeconds"), path)
             val id = fields.required("id", path).asString("$path.id")
             if (id.length > MAX_ID_LENGTH || !idPattern.matches(id)) fail("$path.id", "仅允许最多 40 字符的小写英文、数字和短横线")
             if (!ids.add(id)) fail("$path.id", "规则 ID 重复")
@@ -113,7 +115,12 @@ object UserAdTextRuleParser {
             val scope = enumValue<UserAdTextScope>(fields.required("scope", path).asString("$path.scope"), "$path.scope")
             val frames = fields.required("minConsecutiveFrames", path).asInteger("$path.minConsecutiveFrames")
             if (frames !in 1..5) fail("$path.minConsecutiveFrames", "必须为 1 到 5 的整数")
-            UserAdTextRule(id, name, enabled, mode, terms, exclude, scope, frames)
+            val adDurationSeconds = if (fields.containsKey("adDurationSeconds")) {
+                fields.getValue("adDurationSeconds").asInteger("$path.adDurationSeconds").also { seconds ->
+                    if (seconds !in 1..1_800) fail("$path.adDurationSeconds", "必须为 1 到 1800 的整数")
+                }
+            } else null
+            UserAdTextRule(id, name, enabled, mode, terms, exclude, scope, frames, adDurationSeconds)
         }
         return UserAdTextRuleSet(rules.toList())
     }
@@ -136,7 +143,8 @@ object UserAdTextRuleParser {
                 writer.endArray().endObject()
                     .name("scope").value(rule.scope.name)
                     .name("minConsecutiveFrames").value(rule.minConsecutiveFrames.toLong())
-                    .endObject()
+                rule.adDurationSeconds?.let { writer.name("adDurationSeconds").value(it.toLong()) }
+                writer.endObject()
             }
             writer.endArray().endObject()
         }
@@ -302,6 +310,7 @@ class UserAdTextRuleMatcher {
                 results += UserAdTextRuleMatch(
                     rule.id, region, positionMs, count, snapshot.version, allHits, startMs,
                     allHits.mapNotNullTo(linkedSetOf()) { rule.terms.getOrNull(it) },
+                    rule.adDurationSeconds,
                 )
             }
         }

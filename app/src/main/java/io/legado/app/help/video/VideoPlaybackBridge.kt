@@ -1421,7 +1421,21 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
                         observedHlsOpening = openingSplice
                         if (!adDiagnostics.fastReuseEnabled) confirmedHlsOpening = openingSplice
                     }
-                    if (!maybeSkipAd()) {
+                    val configuredDurationSeconds = matches.asSequence()
+                        .filter { it.startMs == start }
+                        .mapNotNull { it.adDurationSeconds }
+                        .firstOrNull()
+                    if (configuredDurationSeconds != null) {
+                        val target = start + configuredDurationSeconds * 1_000L
+                        if (target > manager.currentPosition && target <= manager.duration && manager.isPlaying &&
+                            state.value.detectAds && state.value.adMarkStart == null && !skipDecisionBlocked()) {
+                            val segment = AdSegment(start, target)
+                            skippedSuspicions += segment
+                            adPerformance?.detected("local-rule-configured-duration", 1)
+                            skipAd(segment, manager.currentPosition, remember = true, signature = keys,
+                                source = AdJumpSource.LOCAL_RULE)
+                        }
+                    } else if (!maybeSkipAd()) {
                         val learned = if (adDiagnostics.fastReuseEnabled) endpointKey?.let {
                             localRuleEndpointCache.find(it, System.currentTimeMillis())
                         } else null
