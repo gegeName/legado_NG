@@ -34,9 +34,10 @@ class AdFrameTextDetector(private val params: AdDetectionParams) {
     // 整个广告会话内累积的内容签名（域名 + 业务词）。记录超集，下游帧数少时也能命中。
     private val copyKeys = linkedSetOf<String>()
 
+    fun hasCandidate(): Boolean = copyHits > 0 || countdown.hasCandidate || corners.any { it.hasCandidate }
+
     fun sampleDelayMs(positionMs: Long): Long {
-        val candidate = copyHits > 0 || countdown.hasCandidate || corners.any { it.hasCandidate }
-        val delay = if (candidate) params.candidateSampleMs else params.idleSampleMs
+        val delay = if (hasCandidate()) params.candidateSampleMs else params.idleSampleMs
         return if (positionMs < OPENING_FAST_WINDOW_MS) minOf(delay, params.openingSampleMs) else delay
     }
 
