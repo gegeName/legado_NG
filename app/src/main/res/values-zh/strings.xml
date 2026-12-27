@@ -624,6 +624,10 @@
     <string name="ai_memory_clear_confirm">清空助理记忆？聊天记录和业务数据保留。</string>
     <string name="ai_memory_cleared">记忆已清除</string>
     <string name="ai_chat">AI 聊天</string>
+    <string name="ai_chat_greeting_general">你好呀！我是你的AI小助理，有什么可以帮你的吗？</string>
+    <string name="ai_chat_greeting_bookshelf">你好呀！我是你的AI小助理，要不要一起整理一下你的书架？</string>
+    <string name="ai_chat_greeting_bookshelf_examples">比如：</string>
+    <string name="ai_chat_greeting_book_scan">你好呀！我是你的AI小助理，我们来看看这本书有没有你在意的雷点吧。</string>
     <string name="ai_chat_fab">聊天悬浮按钮</string>
     <string name="ai_chat_fab_summary_off">已关闭，首页不显示入口</string>
     <string name="ai_chat_fab_summary_on">已开启，首页显示入口</string>
@@ -1125,6 +1129,7 @@
     <string name="ai_workbuddy_personal_credits_only">当前支持查询个人账号积分。</string>
     <string name="ai_workbuddy_session_expired">WorkBuddy 登录已失效，请重新登录。</string>
     <string name="ai_workbuddy_browser_unavailable">没有可打开 WorkBuddy 登录页的浏览器。</string>
+    <string name="ai_workbuddy_account_mismatch">登录的不是当前 WorkBuddy 账号，请使用原账号重新授权。</string>
     <string name="ai_workbuddy_storage_failed">无法在本机安全保存 WorkBuddy 账号。</string>
     <string name="ai_workbuddy_connection_failed">连接 WorkBuddy 失败，请重试。</string>
     <string name="ai_workbuddy_request_rejected">WorkBuddy 拒绝了请求</string>
@@ -1457,6 +1462,7 @@
     <string name="bookshelf_top_bar_style">书架顶栏样式</string>
     <string name="bookshelf_top_bar_compact_toolbar">紧凑工具栏</string>
     <string name="bookshelf_top_bar_group_navigation">分组导航栏</string>
+    <string name="bookshelf_top_bar_traditional">传统顶栏</string>
     <string name="bookshelf_floating_dock_top_distance">距状态栏</string>
     <string name="bookshelf_floating_dock_top_distance_value">%1$d px</string>
     <string name="bookshelf_floating_dock_transparency">Dock 透明度</string>
@@ -3301,4 +3307,13 @@
     <string name="paragraph_icon_import_action">导入</string>
     <string name="paragraph_icon_delete_confirm">删除「%1$s」？</string>
     <string name="paragraph_icon_restore_confirm">删除新建和导入的气泡，还原内置样式。</string>
+    <string name="read_aloud_audio_cache_limit">音频缓存容量</string>
+    <string name="read_aloud_audio_cache_summary">全书架 · %1$s / %2$d GiB</string>
+    <string name="read_aloud_audio_cache_loading">全书架 · 上限 %1$d GiB · 统计中…</string>
+    <string name="read_aloud_audio_cache_custom">自定义</string>
+    <string name="read_aloud_audio_cache_custom_current">自定义 · %1$d GiB</string>
+    <string name="read_aloud_audio_cache_custom_title">自定义缓存容量 (GiB)</string>
+    <string name="read_aloud_audio_cache_custom_range">请输入 %1$d 到 %2$d GiB 的整数</string>
+    <string name="read_aloud_audio_cache_reduce_title">降低音频缓存容量</string>
+    <string name="read_aloud_audio_cache_reduce_message">将全书架容量设为 %1$d GiB？超出的音频会在朗读停止后按最近使用顺序回收，不影响分镜缓存。</string>
 </resources>

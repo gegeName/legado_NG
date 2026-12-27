@@ -595,6 +595,10 @@
     <string name="ai_memory_clear_confirm">Clear assistant memory? Chats and app data will stay.</string>
     <string name="ai_memory_cleared">Memory cleared</string>
     <string name="ai_chat">AI chat</string>
+    <string name="ai_chat_greeting_general">Hi! I’m your AI assistant. How can I help?</string>
+    <string name="ai_chat_greeting_bookshelf">Hi! I’m your AI assistant. Shall we organize your bookshelf together?</string>
+    <string name="ai_chat_greeting_bookshelf_examples">For example:</string>
+    <string name="ai_chat_greeting_book_scan">Hi! I’m your AI assistant. Let’s check whether this book has any pitfalls you care about.</string>
     <string name="ai_chat_fab">Chat floating button</string>
     <string name="ai_chat_fab_summary_off">Off. Home entry hidden.</string>
     <string name="ai_chat_fab_summary_on">On. Home entry visible.</string>
@@ -1098,6 +1102,7 @@
     <string name="ai_workbuddy_personal_credits_only">Credit lookup is available for personal accounts.</string>
     <string name="ai_workbuddy_session_expired">Your WorkBuddy session has expired. Sign in again.</string>
     <string name="ai_workbuddy_browser_unavailable">No browser is available to open the WorkBuddy sign-in page.</string>
+    <string name="ai_workbuddy_account_mismatch">This is not the selected WorkBuddy account. Sign in with the original account.</string>
     <string name="ai_workbuddy_storage_failed">Unable to store your WorkBuddy account securely on this device.</string>
     <string name="ai_workbuddy_connection_failed">Could not connect to WorkBuddy. Try again.</string>
     <string name="ai_workbuddy_request_rejected">WorkBuddy rejected the request</string>
@@ -1431,6 +1436,7 @@
     <string name="bookshelf_top_bar_style">Bookshelf top bar style</string>
     <string name="bookshelf_top_bar_compact_toolbar">Compact toolbar</string>
     <string name="bookshelf_top_bar_group_navigation">Group navigation bar</string>
+    <string name="bookshelf_top_bar_traditional">Traditional top bar</string>
     <string name="bookshelf_floating_dock_top_distance">Distance below status bar</string>
     <string name="bookshelf_floating_dock_top_distance_value">%1$d px</string>
     <string name="bookshelf_floating_dock_transparency">Dock transparency</string>
@@ -3404,4 +3410,13 @@
     <string name="reader_scene_restore">Keep previous</string>
     <string name="reader_scene_regenerate">Regenerate</string>
     <string name="reader_scene_edit_options">Edit options</string>
+    <string name="read_aloud_audio_cache_limit">Audio cache limit</string>
+    <string name="read_aloud_audio_cache_summary">All books · %1$s / %2$d GiB</string>
+    <string name="read_aloud_audio_cache_loading">All books · limit %1$d GiB · measuring…</string>
+    <string name="read_aloud_audio_cache_custom">Custom</string>
+    <string name="read_aloud_audio_cache_custom_current">Custom · %1$d GiB</string>
+    <string name="read_aloud_audio_cache_custom_title">Custom cache limit (GiB)</string>
+    <string name="read_aloud_audio_cache_custom_range">Enter an integer from %1$d to %2$d GiB</string>
+    <string name="read_aloud_audio_cache_reduce_title">Reduce audio cache limit</string>
+    <string name="read_aloud_audio_cache_reduce_message">Set the shared limit to %1$d GiB? Audio above this limit is removed in least-recently-used order after listening stops. Storyboards are not affected.</string>
 </resources>
