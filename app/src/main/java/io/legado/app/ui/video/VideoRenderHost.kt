@@ -16,6 +16,7 @@ import io.legado.app.help.video.VideoPlaybackBridge
 import io.legado.app.help.video.VideoPlaybackState
 import io.legado.features.playback.BiliDanmukuParser
 import io.legado.features.playback.DanmakuAdapter
+import io.legado.features.playback.VideoDanmakuSync
 import io.legado.app.model.VideoPlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,7 +30,6 @@ import master.flame.danmaku.danmaku.model.android.SpannedCacheStuffer
 import master.flame.danmaku.ui.widget.DanmakuView
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.abs
 
 /** Only the output texture and danmaku renderer are Views; all controls live in Compose. */
 @Composable
@@ -109,10 +109,11 @@ private fun TextureView.updateVideoRotation(rotation: Int, width: Int, height: I
 private fun VideoDanmaku(state: VideoPlaybackState, visible: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val view = remember { VideoDanmakuView(context) }
+    val clock = remember { VideoDanmakuSync() }
     val currentState by rememberUpdatedState(state)
     val currentVisible by rememberUpdatedState(visible)
     var prepared by remember { mutableStateOf(false) }
-    var lastSeekRevision by remember { mutableStateOf<Int?>(null) }
+    var lastSeekRevision by remember { mutableIntStateOf(state.seekRevision) }
     DisposableEffect(view) { onDispose { view.dispose() } }
     LaunchedEffect(view) {
         val file = VideoPlay.danmakuFile
@@ -130,6 +131,7 @@ private fun VideoDanmaku(state: VideoPlaybackState, visible: Boolean) {
             .setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, 3f)
             .setDuplicateMergingEnabled(false)
             .setScrollSpeedFactor(VideoPlay.danmakuSpeed)
+            .setDanmakuSync(clock)
             .setScaleTextSize(1f)
             .setCacheStuffer(SpannedCacheStuffer(), DanmakuAdapter(view))
             .setMaximumLines(hashMapOf(BaseDanmaku.TYPE_SCROLL_RL to 5))
@@ -141,8 +143,11 @@ private fun VideoDanmaku(state: VideoPlaybackState, visible: Boolean) {
             override fun prepared() {
                 view.post {
                     if (!view.disposed) {
-                        view.start(currentState.position)
-                        if (!currentVisible) view.hide()
+                        val initial = currentState
+                        lastSeekRevision = initial.seekRevision
+                        clock.update(initial.position, initial.speed, initial.playing && !initial.buffering)
+                        view.start(initial.position)
+                        if (!currentVisible) view.setCommentsVisible(false)
                         prepared = true
                     }
                 }
@@ -151,12 +156,15 @@ private fun VideoDanmaku(state: VideoPlaybackState, visible: Boolean) {
         view.enableDanmakuDrawingCache(true)
         view.prepare(parser, config)
     }
-    LaunchedEffect(prepared, state.playing, state.buffering, state.seekRevision, visible, state.position, state.speed) {
+    LaunchedEffect(prepared, visible) {
+        if (prepared) view.setCommentsVisible(visible)
+    }
+    LaunchedEffect(prepared, state.playing, state.buffering, state.seekRevision, state.position, state.speed) {
         if (prepared) {
-            if (visible) view.show() else view.hide()
-            val seek = lastSeekRevision != state.seekRevision ||
-                abs(view.currentTime - state.position) > 1000 || state.speed != 1f
-            view.syncPlayback(if (seek) state.position else null, state.playing && !state.buffering)
+            val running = state.playing && !state.buffering
+            clock.update(state.position, state.speed, running)
+            val seek = lastSeekRevision != state.seekRevision
+            view.syncPlayback(if (seek) state.position else null, running)
             lastSeekRevision = state.seekRevision
         }
     }
@@ -167,9 +175,16 @@ private fun VideoDanmaku(state: VideoPlaybackState, visible: Boolean) {
 private class VideoDanmakuView(context: Context) : DanmakuView(context) {
     private val playbackRevision = AtomicLong()
     private val pendingSeek = AtomicReference<Long?>(null)
+    private var commentsVisible = true
     @Volatile
     var disposed = false
         private set
+
+    fun setCommentsVisible(visible: Boolean) {
+        if (commentsVisible == visible) return
+        commentsVisible = visible
+        if (visible) show() else hide()
+    }
 
     fun syncPlayback(position: Long?, running: Boolean) {
         val revision = playbackRevision.incrementAndGet()

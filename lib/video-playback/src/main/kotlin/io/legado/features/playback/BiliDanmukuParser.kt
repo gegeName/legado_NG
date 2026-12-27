@@ -98,7 +98,13 @@ class BiliDanmukuParser : BaseDanmakuParser() {
                     val color =
                         ((0x00000000ff000000L or values[3]!!.toLong()) and 0x00000000ffffffffL).toInt() // 颜色
                     // int poolType = Integer.parseInt(values[5]); // 弹幕池类型（忽略
-                    item = mContext.mDanmakuFactory.createDanmaku(type, mContext)
+                    val displayType = when (type) {
+                        BaseDanmaku.TYPE_FIX_TOP,
+                        BaseDanmaku.TYPE_FIX_BOTTOM,
+                        BaseDanmaku.TYPE_SCROLL_LR -> BaseDanmaku.TYPE_SCROLL_RL
+                        else -> type
+                    }
+                    item = mContext.mDanmakuFactory.createDanmaku(displayType, mContext)
                     if (item != null) {
                         item!!.setTime(time)
                         item!!.textSize = textSize * (mDispDensity - 0.6f)
