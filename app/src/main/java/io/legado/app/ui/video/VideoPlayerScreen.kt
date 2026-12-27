@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -247,10 +248,17 @@ fun VideoPlayerScreen(
                             }
                         }
                     } else if (!windowed && VideoPlay.fullBottomProgressBar) {
-                        LinearProgressIndicator(progress = { if (state.duration > 0) state.position.toFloat() / state.duration else 0f },
+                        LinearProgressIndicator(
+                            progress = { if (state.duration > 0) state.position.toFloat() / state.duration else 0f },
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                                 .windowInsetsPadding(controlInsets.only(WindowInsetsSides.Horizontal))
-                                .height(2.dp), color = primary)
+                                .height(2.dp),
+                            color = videoTimelineAccent(primary),
+                            trackColor = VideoTimelineTrack,
+                            strokeCap = StrokeCap.Butt,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
                     }
                     if (state.showLoading) {
                         val loadingTitle = when {

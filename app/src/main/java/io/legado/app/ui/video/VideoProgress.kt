@@ -1,9 +1,12 @@
 package io.legado.app.ui.video
 
 import android.annotation.SuppressLint
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -16,12 +19,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,6 +55,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
     val preview by VideoPlaybackBridge.framePreviewState.collectAsState()
     val framePreviewEnabled by VideoPlay.framePreviewEnabledFlow.collectAsState()
     var seeking by remember(state.mediaRevision) { mutableStateOf<Long?>(null) }
+    var pulseActive by remember(state.mediaRevision) { mutableStateOf(false) }
     var showSeekPreview by remember(state.mediaRevision) { mutableStateOf(false) }
     val latestState by rememberUpdatedState(state)
     val touch by rememberUpdatedState(onTouch)
@@ -56,7 +65,27 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
     val position = (seeking ?: state.position).coerceIn(0, state.duration.coerceAtLeast(0))
     val progress = if (enabled) position.toFloat() / state.duration else 0f
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val accent = videoContentColors().accent
+    val accent = videoTimelineAccent(videoContentColors().accent)
+    val highlight = remember(accent) { lerp(accent, Color.White, .42f) }
+    val playedBrush = remember(accent, highlight, rtl) {
+        val tones = listOf(lerp(accent, Color.Black, .18f), accent, highlight)
+        Brush.horizontalGradient(if (rtl) tones.asReversed() else tones)
+    }
+    val glowRadius = with(LocalDensity.current) { 13.dp.toPx() }
+    val thumbGlow = remember(accent, glowRadius) {
+        Brush.radialGradient(
+            0f to accent.copy(alpha = .62f),
+            .52f to accent.copy(alpha = .32f),
+            1f to accent.copy(alpha = 0f),
+            center = Offset.Zero,
+            radius = glowRadius,
+        )
+    }
+    val pulse by animateFloatAsState(
+        targetValue = if (enabled && pulseActive) 1f else 0f,
+        animationSpec = tween(if (pulseActive) 120 else 180),
+        label = "Video progress pulse",
+    )
 
     DisposableEffect(state.mediaRevision) {
         onDispose {
@@ -137,6 +166,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                     true
                                 }
                                 if (movedBeforeLongPress == false) return@awaitEachGesture
+                                pulseActive = true
                                 if (movedBeforeLongPress == null || framePreviewEnabled) {
                                     showSeekPreview = true
                                     if (framePreviewEnabled) {
@@ -148,6 +178,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                                     if (!track(change)) break
                                 }
                             } finally {
+                                pulseActive = false
                                 showSeekPreview = false
                                 VideoPlaybackBridge.endFrameScrub(revision)
                                 seeking = null
@@ -161,13 +192,26 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 val start = if (rtl) size.width - inset else inset
                 val end = if (rtl) inset else size.width - inset
                 val y = center.y
-                val stroke = 4.dp.toPx()
-                val buffered = start + (end - start) * (state.buffered.coerceIn(0, 100) / 100f)
-                val thumb = start + (end - start) * progress
-                drawLine(accent.copy(alpha = .25f), Offset(start, y), Offset(end, y), stroke, StrokeCap.Round)
-                drawLine(accent.copy(alpha = .55f), Offset(start, y), Offset(buffered, y), stroke, StrokeCap.Round)
-                drawLine(accent, Offset(start, y), Offset(thumb, y), stroke, StrokeCap.Round)
-                drawCircle(accent, inset, Offset(thumb, y))
+                val stroke = (3f + 4f * pulse).dp.toPx()
+                val origin = Offset(start, y)
+                val thumb = Offset(start + (end - start) * progress, y)
+                drawLine(VideoTimelineTrack, origin, Offset(end, y), stroke, StrokeCap.Round)
+                if (enabled && state.buffered > 0) {
+                    val buffered = start + (end - start) * (state.buffered.coerceAtMost(100) / 100f)
+                    drawLine(VideoTimelineBuffer, origin, Offset(buffered, y), stroke, StrokeCap.Round)
+                }
+                if (progress > 0f) {
+                    drawLine(playedBrush, origin, thumb, stroke, StrokeCap.Round)
+                }
+                if (enabled) {
+                    if (pulse > 0f) {
+                        translate(thumb.x, thumb.y) {
+                            drawCircle(thumbGlow, radius = glowRadius, center = Offset.Zero, alpha = pulse)
+                        }
+                        drawCircle(accent.copy(alpha = .26f * pulse), (4f + 6f * pulse).dp.toPx(), thumb)
+                    }
+                    drawCircle(lerp(highlight, Color.White, pulse), (4f + 3f * pulse).dp.toPx(), thumb)
+                }
             }
 
             if (showSeekPreview) {
@@ -185,6 +229,7 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                 }
                 val previewWidth = 160.dp.coerceAtMost(maxWidth)
                 val halfTravel = (maxWidth - previewWidth) / 2
+                val previewShape = RoundedCornerShape(6.dp)
                 val offset = ((maxWidth - trackInset * 2) * (progress - .5f))
                     .coerceIn(-halfTravel, halfTravel)
                 Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
@@ -195,7 +240,8 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
                             .then(if (!framePreviewEnabled) Modifier else Modifier.height(
                                 (previewWidth / state.aspect.coerceIn(9f / 16f, 16f / 9f)).coerceAtMost(96.dp),
                             ))
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(previewShape)
+                            .border(1.dp, highlight.copy(alpha = .7f), previewShape)
                             .background(Color.Black),
                         contentAlignment = Alignment.BottomCenter,
                     ) {
@@ -248,4 +294,19 @@ internal fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScr
         }
         Text(videoTime(state.duration), color = Color.White, fontSize = 11.sp)
     }
+}
+
+internal val VideoTimelineTrack = Color.White.copy(alpha = .20f)
+private val VideoTimelineBuffer = Color.White.copy(alpha = .42f)
+
+@Composable
+internal fun videoTimelineAccent(primary: Color): Color = remember(primary) {
+    if (primary.luminance() >= .2f) return@remember primary
+    var low = 0f
+    var high = 1f
+    repeat(8) {
+        val midpoint = (low + high) / 2f
+        if (lerp(primary, Color.White, midpoint).luminance() < .2f) low = midpoint else high = midpoint
+    }
+    lerp(primary, Color.White, high)
 }
