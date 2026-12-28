@@ -3,6 +3,7 @@ package io.legado.features.tvbox.provider
 import com.google.gson.*
 import io.legado.features.api.source.*
 import io.legado.features.tvbox.config.*
+import kotlinx.coroutines.CancellationException
 
 data class Episode(val line: String, val url: String)
 object TvBoxJson {
@@ -23,6 +24,29 @@ object TvBoxJson {
                 item.text("vod_content"), item.text("vod_class"), item.toString())
         }
     }
+    internal fun detail(text: String, requestedId: String): CatalogItem {
+        check(text.isNotBlank() && text.trim() != "null") { "TVBox 详情为空" }
+        return items(text, fallbackId = requestedId).firstOrNull { it.id == requestedId }
+            ?: error("TVBox 详情为空")
+    }
+
+    internal suspend fun loadChapters(
+        item: CatalogItem,
+        fetchDetails: suspend () -> CatalogItem,
+    ): List<ChapterDescriptor> {
+        require(!TvBoxSearchLink.isRedirect(item.id)) { "TVBox 聚合条目需要先搜索播放源" }
+        try {
+            return chapters(fetchDetails()).also { episodes ->
+                check(episodes.any { !it.volume }) { "TVBox 没有可播放的剧集" }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val listed = item.metadata?.let { runCatching { chapters(item) }.getOrNull() }
+            return listed?.takeIf { episodes -> episodes.any { !it.volume } } ?: throw error
+        }
+    }
+
     fun page(text: String, page: Int): CatalogPage {
         val root = root(text)
         val count = root.int("pagecount", -1)

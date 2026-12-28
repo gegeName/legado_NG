@@ -144,11 +144,12 @@ class TvBoxProvider(private val context: Context, private val settings: ConfigPo
         require(session.source == source)
         TvBoxJson.page(spider.category(session.category(), page.coerceAtLeast(1), session.extend()), page)
     }
-    override suspend fun details(source: SourceKey, item: CatalogItem): CatalogItem = call(source) { _, _, spider ->
-        TvBoxJson.items(spider.detail(item.id), fallbackId = item.id).firstOrNull { it.id == item.id }
-            ?: error("TVBox 详情为空")
+    override suspend fun details(source: SourceKey, item: CatalogItem): CatalogItem {
+        require(!TvBoxSearchLink.isRedirect(item.id)) { "TVBox 聚合条目需要先搜索播放源" }
+        return call(source) { _, _, spider -> TvBoxJson.detail(spider.detail(item.id), item.id) }
     }
-    override suspend fun chapters(source: SourceKey, item: CatalogItem): List<ChapterDescriptor> = TvBoxJson.chapters(details(source, item))
+    override suspend fun chapters(source: SourceKey, item: CatalogItem): List<ChapterDescriptor> =
+        TvBoxJson.loadChapters(item) { details(source, item) }
     override suspend fun content(source: SourceKey, item: CatalogItem, chapter: ChapterDescriptor): ContentResult {
         val episode = TvBoxJson.episode(chapter)
         val parsed = call(source) { config, site, spider -> Triple(config, site, spider.play(episode.line, episode.url, config.flags)) }

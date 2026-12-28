@@ -14,6 +14,7 @@ import io.legado.app.help.book.isNotShelf
 import io.legado.app.help.config.AppConfig
 import io.legado.app.model.webBook.SearchModel
 import io.legado.app.utils.toastOnUi
+import io.legado.features.api.source.TvBoxSearchLink
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.catch
@@ -310,7 +311,11 @@ class SearchViewModel(application: Application) : BaseViewModel(application) {
     }
 
     private fun getAllSources(name: String, author: String): List<SearchBook> {
-        return appDb.searchBookDao.getEnabledByNameAuthor(name, author)
+        val results = appDb.searchBookDao.getEnabledByNameAuthor(name, author)
+        return if (searchScope.isTvBoxPlayable) results.filter {
+            TvBoxSearchLink.sourceKey(it.origin) != null &&
+                TvBoxSearchLink.redirectId(it.bookUrl, it.origin) == null
+        } else results
     }
 
     override fun onCleared() {

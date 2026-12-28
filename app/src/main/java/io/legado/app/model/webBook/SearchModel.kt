@@ -14,6 +14,7 @@ import io.legado.app.ui.book.search.SearchScope
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.mapParallel
 import io.legado.app.utils.onEachIndexed
+import io.legado.features.api.source.TvBoxSearchLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -84,6 +85,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
     }
 
     private fun startSearch(selection: PreciseSearch?) {
+        val tvBoxPlaybackSearch = selection == null && callBack.getSearchScope().isTvBoxPlayable
         val precision = selection == null && appCtx.getPrefBoolean(PreferKey.precisionSearch)
         var hasMore = false
         searchJob = scope.launch(searchPool!! + interactionPolicy) {
@@ -108,7 +110,11 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                                 !precision || name.contains(searchKey) ||
                                         author.contains(searchKey) ||
                                         kind?.contains(searchKey) == true
-                            })
+                            }).let { results ->
+                            if (tvBoxPlaybackSearch) results.filter {
+                                TvBoxSearchLink.redirectId(it.bookUrl, it.origin) == null
+                            } else results
+                        }
                     }
                 } catch (e: SourceInteractionBlockedException) {
                     currentCoroutineContext().ensureActive()
@@ -128,7 +134,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                 }
                 hasMore = hasMore || items.isNotEmpty()
                 appDb.searchBookDao.insert(*items.toTypedArray())
-                mergeItems(items, precision)
+                mergeItems(items, precision, separateSources = tvBoxPlaybackSearch)
                 currentCoroutineContext().ensureActive()
                 callBack.onSearchSuccess(searchBooks)
                 callBack.onSearchProgress(
@@ -150,7 +156,12 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
         interactionPolicy.updateBlockDialogs(blockDialogs)
     }
 
-    private suspend fun mergeItems(newDataS: List<SearchBook>, precision: Boolean) {
+    private suspend fun mergeItems(newDataS: List<SearchBook>, precision: Boolean, separateSources: Boolean) {
+        fun sameResult(existing: SearchBook, incoming: SearchBook): Boolean = if (separateSources) {
+            existing.bookUrl == incoming.bookUrl
+        } else {
+            existing.name == incoming.name && existing.author == incoming.author
+        }
         if (newDataS.isNotEmpty()) {
             val copyData = ArrayList(searchBooks)
             val equalData = arrayListOf<SearchBook>()
@@ -175,7 +186,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                     var hasSame = false
                     equalData.forEach { pBook ->
                         currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
+                        if (sameResult(pBook, nBook)) {
                             pBook.addOrigin(nBook.origin)
                             hasSame = true
                         }
@@ -187,7 +198,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                     var hasSame = false
                     tagsData.forEach { pBook ->
                         currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
+                        if (sameResult(pBook, nBook)) {
                             pBook.addOrigin(nBook.origin)
                             hasSame = true
                         }
@@ -199,7 +210,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                     var hasSame = false
                     containsData.forEach { pBook ->
                         currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
+                        if (sameResult(pBook, nBook)) {
                             pBook.addOrigin(nBook.origin)
                             hasSame = true
                         }
@@ -211,7 +222,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
                     var hasSame = false
                     otherData.forEach { pBook ->
                         currentCoroutineContext().ensureActive()
-                        if (pBook.name == nBook.name && pBook.author == nBook.author) {
+                        if (sameResult(pBook, nBook)) {
                             pBook.addOrigin(nBook.origin)
                             hasSame = true
                         }

@@ -6,6 +6,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.help.config.AppConfig
 import io.legado.app.utils.splitNotBlank
+import io.legado.features.api.source.TvBoxSearchLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import splitties.init.appCtx
@@ -25,6 +26,13 @@ data class SearchScope(private var scope: String) {
     constructor(source: BookSourcePart) : this(
         "${source.bookSourceName.replace(":", "")}::${source.bookSourceUrl}"
     )
+
+    companion object {
+        internal const val TVBOX_PLAYABLE = "feature:tvbox-playable"
+        private const val TVBOX_PLAYABLE_LABEL = "TVBox 播放源"
+    }
+
+    internal val isTvBoxPlayable: Boolean get() = scope == TVBOX_PLAYABLE
 
     override fun toString(): String {
         return scope
@@ -61,6 +69,7 @@ data class SearchScope(private var scope: String) {
 
     val display: String
         get() {
+            if (isTvBoxPlayable) return TVBOX_PLAYABLE_LABEL
             if (scope.contains("::")) {
                 return scope.substringBefore("::")
             }
@@ -75,6 +84,7 @@ data class SearchScope(private var scope: String) {
      */
     val displayNames: List<String>
         get() {
+            if (isTvBoxPlayable) return listOf(TVBOX_PLAYABLE_LABEL)
             val list = arrayListOf<String>()
             if (scope.contains("::")) {
                 list.add(scope.substringBefore("::"))
@@ -87,7 +97,7 @@ data class SearchScope(private var scope: String) {
         }
 
     fun remove(scope: String) {
-        if (isSource()) {
+        if ((isTvBoxPlayable && scope == TVBOX_PLAYABLE_LABEL) || isSource()) {
             this.scope = ""
         } else {
             val stringBuilder = StringBuilder()
@@ -108,6 +118,11 @@ data class SearchScope(private var scope: String) {
      * 搜索范围书源
      */
     fun getBookSourceParts(): List<BookSourcePart> {
+        if (isTvBoxPlayable) {
+            return appDb.bookSourceDao.allEnabledPart
+                .filter { it.hasSearchUrl && TvBoxSearchLink.sourceKey(it.bookSourceUrl) != null }
+                .sortedBy { it.customOrder }
+        }
         val list = hashSetOf<BookSourcePart>()
         if (scope.isEmpty()) {
             list.addAll(appDb.bookSourceDao.allEnabledPart)
@@ -147,6 +162,7 @@ data class SearchScope(private var scope: String) {
     }
 
     fun save() {
+        if (isTvBoxPlayable) return
         AppConfig.searchScope = scope
         if (isAll() || isSource() || scope.contains(",")) {
             AppConfig.searchGroup = ""

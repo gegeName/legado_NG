@@ -68,7 +68,9 @@ class ExploreShowActivity :
                     onLoadNext = viewModel::loadNextPage,
                     onRetryContent = viewModel::retryContent,
                     onOpenBook = { book -> ListResultVideo.open(this, book) { showBookInfo(book) } },
-                    onOpenBookDetails = ::showBookInfo,
+                    onOpenBookDetails = { book ->
+                        ListResultVideo.open(this, book, direct = false) { showBookInfo(book) }
+                    },
                     onShowError = { showDialogFragment(TextDialog("ERROR", it)) }
                 )
                 pagePickerPage?.let { currentPage ->

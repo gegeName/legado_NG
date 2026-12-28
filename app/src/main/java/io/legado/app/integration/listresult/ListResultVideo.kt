@@ -25,11 +25,15 @@ import io.legado.app.help.video.VideoPlaybackBridge
 import io.legado.app.integration.video.NgVideoPreload
 import io.legado.app.model.VideoPlay
 import io.legado.app.ui.book.info.keepBookInfoEdits
+import io.legado.app.ui.book.search.SearchActivity
+import io.legado.app.ui.book.search.SearchScope
 import io.legado.app.ui.design.components.compose.NgCompactSettingsDivider
 import io.legado.app.ui.design.components.compose.NgFormSwitchRow
 import io.legado.app.ui.design.components.compose.NgFormSwitchRowVariant
 import io.legado.app.ui.video.VideoPlayerActivity
 import io.legado.app.utils.startActivity
+import io.legado.app.utils.toastOnUi
+import io.legado.features.api.source.TvBoxSearchLink
 import io.legado.features.playback.VideoPlaybackTarget
 import io.legado.features.preload.videoEpisode
 import io.legado.features.preload.videoVolume
@@ -75,8 +79,22 @@ internal object ListResultVideo {
         )
     }
 
-    fun open(activity: ComponentActivity, result: SearchBook, openDetails: () -> Unit) {
-        if (!enabled || result.bookUrl.isBlank() || result.origin.isBlank()) {
+    fun open(
+        activity: ComponentActivity,
+        result: SearchBook,
+        direct: Boolean = true,
+        openDetails: () -> Unit,
+    ) {
+        TvBoxSearchLink.redirectId(result.bookUrl, result.origin)?.let { id ->
+            val query = TvBoxSearchLink.query(id) ?: result.name.trim()
+            if (query.isEmpty()) {
+                activity.toastOnUi("TVBox 条目缺少搜索关键词")
+            } else {
+                SearchActivity.start(activity, query, SearchScope.TVBOX_PLAYABLE)
+            }
+            return
+        }
+        if (!direct || !enabled || result.bookUrl.isBlank() || result.origin.isBlank()) {
             openDetails()
             return
         }

@@ -14,6 +14,7 @@ import io.legado.app.help.config.AppConfig
 import io.legado.app.help.source.SourceInteractionPolicy
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.isWifiConnect
+import io.legado.features.api.source.TvBoxSearchLink
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -23,7 +24,9 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 internal fun listResultCover(book: SearchBook): String? {
     book.coverUrl?.takeIf(String::isNotBlank)?.let { return it }
-    if (book.bookUrl.isBlank() || book.origin.isBlank() || AppConfig.useDefaultCover) return null
+    if (book.bookUrl.isBlank() || book.origin.isBlank() || AppConfig.useDefaultCover ||
+        TvBoxSearchLink.redirectId(book.bookUrl, book.origin) != null
+    ) return null
     val wifiOnly = AppConfig.loadCoverOnlyWifi
     var cover by remember(book.origin, book.bookUrl) { mutableStateOf<String?>(null) }
     LaunchedEffect(book.origin, book.bookUrl, wifiOnly) {
