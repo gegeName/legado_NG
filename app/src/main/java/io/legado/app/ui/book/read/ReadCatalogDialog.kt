@@ -123,6 +123,10 @@ import io.legado.app.ui.book.bookmark.buildAllBookmarkCollection
 import io.legado.app.ui.book.toc.TocViewModel
 import io.legado.app.ui.book.toc.rule.TxtTocRuleResult
 import io.legado.app.ui.design.components.compose.LocalNgPaneBounds
+import io.legado.app.ui.design.components.compose.LocalNgDrawerContentCardAlpha
+import io.legado.app.ui.design.components.compose.LocalNgListeningDrawerGlass
+import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
+import io.legado.app.ui.design.components.compose.NgWindowDrawerOwner
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
 import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
@@ -374,7 +378,11 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
                         content = catalogContent,
                     )
                 } else {
-                    NgAppTheme(snapshot = catalogThemeSnapshot, updateSystemBars = false, content = catalogContent)
+                    NgAppTheme(
+                        snapshot = (activity as? NgWindowDrawerOwner)?.windowDrawerTheme ?: catalogThemeSnapshot,
+                        updateSystemBars = false,
+                        content = catalogContent,
+                    )
                 }
             }
         }
@@ -788,11 +796,6 @@ private fun ReadCatalogPanel(
         Color(drawerColors.surfaceContainerLow)
     } else {
         contentColor.copy(alpha = 0.025f)
-    }
-    val listBackgroundColor = if (visualStyle != CatalogDrawerVisualStyle.LISTENING) {
-        Color.Transparent
-    } else {
-        catalogListBackgroundColor(mutedColor)
     }
     val bookmarkCollection = remember(bookmarks, query, bookmarkFilter) {
         buildAllBookmarkCollection(bookmarks, query, bookmarkFilter, searchBookMetadata = false)
@@ -1239,6 +1242,11 @@ private fun ReadCatalogPanel(
 
     BackHandler(enabled = !persistentChapterSearch && toolsExpanded) { collapseTools() }
     val content: @Composable () -> Unit = {
+        val listBackgroundColor = if (visualStyle != CatalogDrawerVisualStyle.LISTENING) {
+            Color.Transparent
+        } else {
+            catalogListBackgroundColor(mutedColor)
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -2621,16 +2629,17 @@ private fun CatalogBookmarkInlineAction(
 
 @Composable
 private fun catalogListBackgroundColor(mutedColor: Color): Color = when {
+    LocalNgDrawerContentCardAlpha.current < 1f -> Color.Transparent
     NgTheme.snapshot.isEInk -> Color(NgTheme.colors.inputContainer)
     NgTheme.snapshot.isDark -> Color(NgTheme.colors.surface)
     else -> mutedColor.copy(alpha = 0.035f)
 }
 
 @Composable
-internal fun catalogCardColor(): Color = if (NgTheme.snapshot.isDark) {
-    Color(NgTheme.colors.cardContainer).copy(alpha = 1f)
-} else {
-    Color.White
+internal fun catalogCardColor(): Color = when {
+    LocalNgListeningDrawerGlass.current -> ngDrawerContentCardColor()
+    NgTheme.snapshot.isDark -> Color(NgTheme.colors.cardContainer).copy(alpha = LocalNgDrawerContentCardAlpha.current)
+    else -> Color.White
 }
 
 @Composable

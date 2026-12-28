@@ -10,7 +10,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import com.script.ScriptException
 import io.legado.app.BuildConfig
@@ -43,12 +42,18 @@ import io.legado.app.help.tts.preparedReadAloudPlaybackTarget
 import io.legado.app.help.tts.previousReadAloudChapterMediaCount
 import io.legado.app.help.tts.expectedReadAloudSeamlessMediaItemCount
 import io.legado.app.help.tts.isReadAloudSeamlessPrefixReady
-import io.legado.app.help.tts.readAloudSeekPositionMs
+import io.legado.app.help.tts.ReadAloudCursor
+import io.legado.app.help.tts.ReadAloudSpeechRange
+import io.legado.app.help.tts.SUBTITLE_TICK_MS
 import io.legado.app.help.tts.ReadAloudPlaylistProductionState
 import io.legado.app.help.tts.shouldSyncReadAloudMediaItemTransition
 import io.legado.app.help.tts.TtsEngineSetting
 import io.legado.app.help.tts.TtsEngineStore
 import io.legado.app.help.tts.TtsPlaybackProfile
+import io.legado.app.help.tts.TtsLoudnessAnalyzer
+import io.legado.app.help.tts.ReadAloudSpeechTiming
+import io.legado.app.help.tts.readSpeechMarks
+import io.legado.app.help.tts.speechMarksFile
 import io.legado.app.help.tts.TtsPlayerFactory
 import io.legado.app.help.tts.TtsSynthesisContext
 import io.legado.app.help.tts.TtsSpeedPolicy
@@ -139,6 +144,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
     private var downloadTask: Coroutine<*>? = null
     private var playIndexJob: Job? = null
+    private var lastSpeechTiming: MediaSpeechTiming? = null
     private var backgroundStoryboardPreload: BackgroundStoryboardPreload? = null
     private var nextStoryboardPreload: StoryboardPreload? = null
     private var nextAudioPreloadJob: Job? = null
@@ -156,7 +162,6 @@ class HttpReadAloudService : BaseReadAloudService(),
     private var pendingPlaylistSeek: PendingPlaylistSeek? = null
     private var preparedSeekInProgress = false
     private var progressGeneration = 0L
-    private val seekWindow = Timeline.Window()
     @Volatile
     private var nextChapterPlaybackPlan: NextChapterPlaybackPlan? = null
     @Volatile
@@ -214,16 +219,20 @@ class HttpReadAloudService : BaseReadAloudService(),
                 AppConfig.readAloudMultiRole -> BaseReadAloudService.PREPARATION_STORYBOARD
                 else -> BaseReadAloudService.PREPARATION_NONE
             }
+            val retryCasting = preparationFailed
+            preparationFailed = false
             updatePreparationStage(preparationStage)
             super.play()
             if (preparationStage != BaseReadAloudService.PREPARATION_NONE) {
                 postEvent(EventBus.ALOUD_STATE, Status.LOADING)
             }
-            downloadAndPlayAudios(prefetchedPlan)
+            downloadAndPlayAudios(prefetchedPlan, retryCasting)
         }
     }
 
     override fun playStop() {
+        playerStoryboard = null
+        lastSpeechTiming = null
         onBgmSpeechWaiting()
         updatePreparationStage(BaseReadAloudService.PREPARATION_NONE)
         exoPlayer.stop()
@@ -232,12 +241,18 @@ class HttpReadAloudService : BaseReadAloudService(),
         speakItemIndex = 0
         playlistChapterIndex = -1
         playlistParagraphs = emptyList()
-        pendingPlaylistSeek = null
-        preparedSeekInProgress = false
+        cancelPreparedSeek()
         clearSeamlessChapterQueue()
     }
 
+    private fun cancelPreparedSeek() {
+        pendingPlaylistSeek?.job?.cancel()
+        pendingPlaylistSeek = null
+        preparedSeekInProgress = false
+    }
+
     override fun onNewReadAloudRequest() {
+        cancelPreparedSeek()
         progressGeneration++
         playIndexJob?.cancel()
         // 当前请求可能直接复用 prepared playlist；跨章 staged 计划必须和 timeline 同寿命。
@@ -251,6 +266,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     override fun tryReusePreparedPlayback(play: Boolean, forceRebuild: Boolean): Boolean {
+        if (preparationFailed) return false
         if (playlistReadByPage != readAloudByPage ||
             (playlistChapterIndex == ReadBook.durChapterIndex && playlistParagraphs != contentList)
         ) {
@@ -293,79 +309,72 @@ class HttpReadAloudService : BaseReadAloudService(),
             } else {
                 postEvent(EventBus.ALOUD_STATE, Status.PLAY)
             }
-            exoPlayer.play()
             if (pendingPlaylistSeek == null) {
+                exoPlayer.play()
                 upPlayPos()
             }
         } else {
             exoPlayer.pause()
-            postEvent(EventBus.ALOUD_STATE, Status.PAUSE)
+            if (!pause) super.pauseReadAloud(true) else postEvent(EventBus.ALOUD_STATE, Status.PAUSE)
         }
         return true
     }
 
     private fun seekToPreparedPlayback(target: ReadAloudPreparedPlaybackTarget) {
-        val durationMs = preparedItemDurationMs(target.itemIndex)
-        val item = speakItems[target.itemIndex]
-        val positionMs = readAloudSeekPositionMs(
-            durationMs = durationMs,
-            itemLength = item.text.length,
-            itemOffset = target.itemOffset
-        )
-        val changesMediaItem = target.itemIndex != exoPlayer.currentMediaItemIndex
-        val durationKnown = durationMs > 0L
-        pendingPlaylistSeek = if (changesMediaItem || !durationKnown) {
-            PendingPlaylistSeek(target, durationKnown)
-        } else {
-            null
-        }
         preparedSeekInProgress = true
-        exoPlayer.seekTo(target.itemIndex, positionMs)
+        // 整段跳转不需要解码或等待时间表。句内跳转在取得目标媒体的时长前保持静音。
+        if (target.itemOffset == 0) {
+            exoPlayer.seekTo(target.itemIndex, 0L)
+            updatePreparedSeekProgress(target)
+            if (exoPlayer.playbackState == Player.STATE_READY) preparedSeekInProgress = false
+            return
+        }
+        pendingPlaylistSeek = PendingPlaylistSeek(target)
+        exoPlayer.pause()
         updatePreparedSeekProgress(target)
-        if (pendingPlaylistSeek == null && exoPlayer.playbackState == Player.STATE_READY) {
-            preparedSeekInProgress = false
+        if (exoPlayer.currentMediaItemIndex != target.itemIndex || exoPlayer.playbackState == Player.STATE_ENDED) {
+            exoPlayer.seekTo(target.itemIndex, 0L)
         }
+        if (exoPlayer.playbackState == Player.STATE_IDLE) exoPlayer.prepare()
+        if (exoPlayer.playbackState == Player.STATE_READY) applyPendingPlaylistSeek()
     }
 
-    private fun preparedItemDurationMs(itemIndex: Int): Long {
-        if (itemIndex == exoPlayer.currentMediaItemIndex && exoPlayer.duration > 0L) {
-            return exoPlayer.duration
+    private fun applyPendingPlaylistSeek() {
+        val pending = pendingPlaylistSeek ?: return
+        val target = pending.target
+        if (pending.job != null || exoPlayer.currentMediaItemIndex != target.itemIndex) return
+        val media = exoPlayer.currentMediaItem ?: return
+        val item = speakItems.getOrNull(target.itemIndex) ?: return
+        // 同步 seekTo 也会触发播放器回调，等本次请求先发布播放/暂停意图。
+        pending.job = lifecycleScope.launch(Main) {
+            val range = item.speechRange()
+            val timing = loadSpeechTiming(media, range.spoken)
+            if (pendingPlaylistSeek !== pending || !ownsPlaybackState() ||
+                exoPlayer.currentMediaItem?.mediaId != media.mediaId
+            ) return@launch
+            val position = range.seekMs(target.itemOffset, exoPlayer.duration, timing)
+            speakItemIndex = target.itemIndex
+            pendingPlaylistSeek = null
+            exoPlayer.seekTo(position)
+            updatePreparedSeekProgress(target)
+            if (exoPlayer.playbackState == Player.STATE_READY) {
+                preparedSeekInProgress = false
+                if (!pause) {
+                    exoPlayer.play()
+                    upPlayPos()
+                }
+            }
         }
-        val timeline = exoPlayer.currentTimeline
-        if (timeline.isEmpty || itemIndex !in 0 until timeline.windowCount) return 0L
-        return runCatching { timeline.getWindow(itemIndex, seekWindow).durationMs }
-            .getOrDefault(0L)
-            .coerceAtLeast(0L)
-    }
-
-    private fun applyPendingPlaylistSeek(): Boolean {
-        val pending = pendingPlaylistSeek ?: return false
-        if (exoPlayer.currentMediaItemIndex != pending.target.itemIndex) return false
-        if (!pending.positionApplied) {
-            val durationMs = exoPlayer.duration.takeIf { it > 0L } ?: return false
-            val item = speakItems.getOrNull(pending.target.itemIndex) ?: return false
-            exoPlayer.seekTo(
-                readAloudSeekPositionMs(
-                    durationMs = durationMs,
-                    itemLength = item.text.length,
-                    itemOffset = pending.target.itemOffset
-                )
-            )
-        }
-        speakItemIndex = pending.target.itemIndex
-        pendingPlaylistSeek = null
-        updatePreparedSeekProgress(pending.target)
-        return true
     }
 
     private fun updatePreparedSeekProgress(target: ReadAloudPreparedPlaybackTarget) {
         val item = speakItems.getOrNull(target.itemIndex) ?: return
-        val progress = if (item.paragraphIndex == nowSpeak) {
-            currentParagraphBaseNumber() + item.start + target.itemOffset + 1
+        val start = if (item.paragraphIndex == nowSpeak) {
+            currentParagraphBaseNumber() + item.start + target.itemOffset
         } else {
-            readAloudNumber + 1
+            readAloudNumber
         }
-        upTtsProgress(progress)
+        upTtsProgress(start + 1, ReadAloudCursor(start))
     }
 
     private fun updateNextPos() {
@@ -386,7 +395,8 @@ class HttpReadAloudService : BaseReadAloudService(),
             val nextItem = speakItems[speakItemIndex + 1]
             speakItemIndex++
             if (nextItem.paragraphIndex == currentItem.paragraphIndex) {
-                upTtsProgress(currentParagraphBaseNumber() + nextItem.start + 1)
+                val start = currentParagraphBaseNumber() + nextItem.start
+                upTtsProgress(start + 1, ReadAloudCursor(start))
                 return
             }
             advanceToParagraph(nextItem.paragraphIndex)
@@ -486,14 +496,14 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     private fun downloadAndPlayAudios(
-        prefetchedPlan: NextChapterPlaybackPlan? = takeNextChapterPlaybackPlan()
+        prefetchedPlan: NextChapterPlaybackPlan? = takeNextChapterPlaybackPlan(),
+        retryCasting: Boolean = false,
     ) {
         clearSeamlessChapterQueue()
         val seamlessHandoff = prefetchedPlan?.hasPlayablePrefix() == true
         playbackStartedAt = if (BuildConfig.DEBUG && AppConfig.readAloudMultiRole && !pause) System.nanoTime() else 0L
         firstAudioLogged = false
-        pendingPlaylistSeek = null
-        preparedSeekInProgress = false
+        cancelPreparedSeek()
         if (!pause && !seamlessHandoff && AppConfig.readAloudMultiRole) {
             updatePreparationStage(BaseReadAloudService.PREPARATION_STORYBOARD)
             postEvent(EventBus.ALOUD_STATE, Status.LOADING)
@@ -522,6 +532,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                 throw NoStackTraceException("tts is null")
             }
                 var head: OfflineHead? = null
+                val storyboardChapter = textChapter
                 val storyboard = try {
                     loadCurrentAiStoryboard {
                         try {
@@ -533,6 +544,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                         }
                     }
                 } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
                     currentCoroutineContext().ensureActive()
                     playlistProductionState.cancel(productionToken)
                     AppLog.put(
@@ -540,7 +552,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                         error,
                         true
                     )
-                    pauseReadAloud()
+                    pauseAfterPreparationFailure(productionToken)
                     return@execute
                 }
                 // 预取音频仍按当前原文和实际绑定验证，防止旧路由穿过手选或分镜重建。
@@ -548,6 +560,11 @@ class HttpReadAloudService : BaseReadAloudService(),
                 ttsRouter = ReadAloudTtsRouter.createForCurrentBook()
                 val currentRouter = ttsRouter
                 speakItems = buildSpeakItems(storyboard)
+                if (storyboardChapter === textChapter && playlistProductionState.isCurrent(productionToken)) {
+                    playerStoryboard = if (storyboardChapter != null && storyboard != null) {
+                        storyboardChapter to storyboard
+                    } else null
+                }
                 speakItemIndex = 0
                 playlistChapterIndex = ReadBook.durChapterIndex
                 if (speakItems.isEmpty()) {
@@ -626,8 +643,30 @@ class HttpReadAloudService : BaseReadAloudService(),
                         preloadAfterFirstAudio()
                     }
                 }
-                if (cachedPrefix.isNotEmpty()) withContext(Main) {
-                    appendPreparedAudio(cachedPrefix.map { PreparedSpeakAudio(it.file, it.profile) })
+                if (cachedPrefix.isNotEmpty()) {
+                    if (AppConfig.readAloudMultiRole) {
+                        // Release the title + first body prefix before scanning later cached audio.
+                        // Never change the synthesized bytes or wait for the entire chapter.
+                        var offset = 0
+                        while (offset < cachedPrefix.size) {
+                            ensureActive()
+                            val count = if (offset == 0) minimumPrefixCount.coerceAtLeast(1) else 8
+                            val end = minOf(cachedPrefix.size, offset + count)
+                            val batch = withContext(IO) {
+                                cachedPrefix.subList(offset, end).map { cached ->
+                                    ensureActive()
+                                    PreparedSpeakAudio(
+                                        cached.file,
+                                        cached.profile.copy(sourceLufs = TtsLoudnessAnalyzer.measure(cached.file)),
+                                    )
+                                }
+                            }
+                            withContext(Main) { appendPreparedAudio(batch) }
+                            offset = end
+                        }
+                    } else withContext(Main) {
+                        appendPreparedAudio(cachedPrefix.map { PreparedSpeakAudio(it.file, it.profile) })
+                    }
                 }
                 var currentNextAudioPreloadJob: Job? = null
                 try {
@@ -635,6 +674,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                         engineV2 = engineV2,
                         items = currentSpeakItems.drop(cachedPrefix.size),
                         hasAudio = cachedPlayable,
+                        retryCasting = retryCasting,
                         head = head,
                         router = currentRouter,
                         routeWarningTracker = routeWarningTracker
@@ -680,17 +720,31 @@ class HttpReadAloudService : BaseReadAloudService(),
                     playlistProductionState.cancel(productionToken)
                     currentNextAudioPreloadJob?.cancel()
                     if (e !is CancellationException) {
-                        AppLog.put("朗读音频合成失败\n${e.localizedMessage}", e, true)
-                        pauseReadAloud()
+                        val step = if (e is CastingError) "自动选音" else "朗读音频合成"
+                        AppLog.put("${step}失败\n${e.localizedMessage}", e, true)
+                        pauseAfterPreparationFailure(productionToken)
                     }
                     return@execute
                 }
         }.onError {
-            if (!ownsPlaybackState() || !playlistProductionState.isCurrent(productionToken)) return@onError
+            if (it is CancellationException || !ownsPlaybackState() ||
+                !playlistProductionState.isCurrent(productionToken)
+            ) return@onError
             playlistProductionState.cancel(productionToken)
             AppLog.put("朗读下载出错\n${it.localizedMessage}", it, true)
-            pauseReadAloud()
+            pauseAfterPreparationFailure(productionToken)
         }
+    }
+
+    private class CastingError(cause: Throwable) : Exception(cause.localizedMessage, cause)
+
+    private fun pauseAfterPreparationFailure(token: Long) = runOnPlayerThread {
+        if (!ownsPlaybackState() || !playlistProductionState.isCurrent(token)) return@runOnPlayerThread
+        preparationFailed = true
+        cancelBackgroundStoryboardPreload()
+        cancelNextStoryboardPreload()
+        nextAudioPreloadJob?.cancel()
+        pauseReadAloud()
     }
 
     private suspend fun preDownloadAudios(
@@ -1014,6 +1068,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         engineV2: TtsEngineSetting,
         items: List<SpeakItem>,
         hasAudio: Boolean,
+        retryCasting: Boolean,
         head: OfflineHead?,
         router: ReadAloudTtsRouter?,
         routeWarningTracker: RouteWarningTracker,
@@ -1039,7 +1094,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         val casting = async(IO) {
             runCatching {
                 BookTtsCastingCoordinator.assignMissingVoices(
-                    workKey, items.asSequence().mapNotNull { it.segment }
+                    workKey, items.asSequence().mapNotNull { it.segment }, retryFailed = retryCasting
                 ) {
                     if (waitingForFirst && !pause) {
                         updatePreparationStage(BaseReadAloudService.PREPARATION_CASTING)
@@ -1050,7 +1105,10 @@ class HttpReadAloudService : BaseReadAloudService(),
             }
         }
         prepare(items.take(firstMissing), router)
-        val refreshed = casting.await().getOrThrow()
+        val refreshed = casting.await().getOrElse {
+            if (it is CancellationException) throw it
+            throw CastingError(it)
+        }
         ensureActive()
         if (!playlistProductionState.isCurrent(routeWarningTracker.productionToken)) return@coroutineScope
         if (waitingForFirst && !pause) updatePreparationStage(BaseReadAloudService.PREPARATION_AUDIO)
@@ -1094,7 +1152,11 @@ class HttpReadAloudService : BaseReadAloudService(),
                         route?.problem?.let { throw NoStackTraceException("“$role”$it") }
                         val file = prepareSpeakFile(engineV2, item, route, fileName, synthesisContext, synthesisText)
                         if (route?.roleId != null) routeWarningTracker.roleEngineSucceeded.set(true)
-                        PreparedSpeakAudio(file = file, profile = playbackProfile(routedEngine, route, item))
+                        val profile = playbackProfile(routedEngine, route, item)
+                        val lufs = if (AppConfig.readAloudMultiRole) withContext(IO) {
+                            TtsLoudnessAnalyzer.measure(file)
+                        } else null
+                        PreparedSpeakAudio(file = file, profile = profile.copy(sourceLufs = lufs))
                     } catch (error: Throwable) {
                         if (error !is CancellationException && cacheChapter == null && route?.roleId != null &&
                             playlistProductionState.isCurrent(routeWarningTracker.productionToken)
@@ -1226,6 +1288,7 @@ class HttpReadAloudService : BaseReadAloudService(),
                         styleId = null,
                         speed = TtsSpeedPolicy.synthesisSpeed(routedEngine),
                         synthesisContext = synthesisContext,
+                        captureTiming = true,
                         coroutineContext = currentCoroutineContext()
                     )
                 }
@@ -1374,7 +1437,7 @@ class HttpReadAloudService : BaseReadAloudService(),
             for (chapterIndex in firstChapterIndex..maxChapterIndex) {
                 currentCoroutineContext().ensureActive()
                 if (ReadBook.book?.bookUrl != sourceTarget.bookUrl) break
-                preGenerateAiStoryboard(sourceTarget.copy(chapterIndex = chapterIndex))
+                preGenerateAiStoryboard(sourceTarget.copy(chapterIndex = chapterIndex)) ?: break
             }
         }
         backgroundStoryboardPreload = BackgroundStoryboardPreload(sourceTarget, maxChapterIndex, task)
@@ -1389,6 +1452,7 @@ class HttpReadAloudService : BaseReadAloudService(),
             .takeIf { it.isNotBlank() } ?: return null
         val workKey = BookCharacterProfile.workKey(book.name, book.author)
         val characters = appDb.bookCharacterDao.getCharacters(workKey)
+        var step = "分镜"
         return runCatching {
             AiTtsStoryboardHelper.getOrGenerate(
                 book = book,
@@ -1398,11 +1462,12 @@ class HttpReadAloudService : BaseReadAloudService(),
                 characters = characters
             ).also { storyboard ->
                 currentCoroutineContext().ensureActive()
+                step = "选音"
                 BookTtsCastingCoordinator.assignMissingRolesForPlayback(workKey, storyboard)
             }
         }.onFailure {
             if (it is CancellationException) throw it
-            AppLog.put("AI听书分镜预处理失败，章节 ${target.chapterIndex}\n${it.localizedMessage}", it)
+            AppLog.put("AI听书${step}预处理失败，章节 ${target.chapterIndex}\n${it.localizedMessage}", it)
         }.getOrNull()
     }
 
@@ -1699,6 +1764,15 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     private fun resumeReadAloudOnPlayerThread() {
+        if (pendingPlaylistSeek != null) {
+            super.resumeReadAloud()
+            return
+        }
+        // 失败时队列可能仅有开头几句；继续播放要重建未完成的部分，不能在前缀结束时误跳下一章。
+        if (preparationFailed) {
+            play()
+            return
+        }
         if (!pageChanged && exoPlayer.mediaItemCount == 0 && downloadTask?.isActive == true &&
             playlistChapterIndex == ReadBook.durChapterIndex && speakItems.isNotEmpty()) {
             // A paused opening prefix is still being prepared. Do not discard/restart that producer.
@@ -1733,62 +1807,91 @@ class HttpReadAloudService : BaseReadAloudService(),
         }
     }
 
+    private fun SpeakItem.speechRange() = ReadAloudSpeechRange(text, synthesisText().ifEmpty { text })
+
+    /** 在目标媒体上校验时间戳。未知时长只信任已解码的波形，时长就绪后重新查表。 */
+    private suspend fun loadSpeechTiming(media: MediaItem, spoken: String): ReadAloudSpeechTiming? {
+        val path = media.localConfiguration?.uri?.path ?: return null
+        while (ownsPlaybackState() && exoPlayer.currentMediaItem?.mediaId == media.mediaId) {
+            val duration = exoPlayer.duration
+            lastSpeechTiming?.takeIf { it.mediaId == media.mediaId && it.durationMs == duration }
+                ?.let { return it.timing }
+            val timing = withContext(IO) {
+                val file = File(path)
+                val key = TtsLoudnessAnalyzer.contentKey(file) ?: return@withContext null
+                val marks = readSpeechMarks(file, key)
+                marks?.let { ReadAloudSpeechTiming.create(spoken, it, null, duration) }
+                    ?: ReadAloudSpeechTiming.create(
+                        spoken, null, TtsLoudnessAnalyzer.analyze(file, key)?.speech, duration,
+                    )
+            }
+            if (exoPlayer.currentMediaItem?.mediaId != media.mediaId) return null
+            if (duration != exoPlayer.duration) continue
+            lastSpeechTiming = MediaSpeechTiming(media.mediaId, duration, timing)
+            return timing
+        }
+        return null
+    }
+
     private fun upPlayPos() {
-        if (isPreparingReadAloud) return
+        if (isPreparingReadAloud || pendingPlaylistSeek != null) return
         playIndexJob?.cancel()
         val textChapter = textChapter ?: return
         val activeGeneration = progressGeneration
         playIndexJob = lifecycleScope.launch {
-            if (activeGeneration != progressGeneration) return@launch
-            val activeItem = speakItems.getOrNull(speakItemIndex)
-            val progressBase = activeItem
-                ?.takeIf { it.paragraphIndex == nowSpeak }
-                ?.let { currentParagraphBaseNumber() + it.start }
-                ?: readAloudNumber
-            val speakTextLength = activeItem?.text?.length ?: contentList[nowSpeak].length
-            if (speakTextLength <= 0) {
-                return@launch
+            val item = speakItems.getOrNull(speakItemIndex) ?: return@launch
+            val media = exoPlayer.currentMediaItem ?: return@launch
+            if (currentSpeakItemIndex(media) != speakItemIndex || item.paragraphIndex != nowSpeak) return@launch
+            val base = currentParagraphBaseNumber() + item.start
+            val range = item.speechRange()
+            // 切句立即选中目标，不在时间表到达前用比例猜测已读字数。音频照常播放。
+            if (exoPlayer.currentPosition == 0L && lastSpeechTiming?.mediaId != media.mediaId) {
+                upTtsProgress(base + 1, ReadAloudCursor(base))
             }
-            val mediaId = exoPlayer.currentMediaItem?.mediaId ?: return@launch
-            var lastOffset = estimateReadAloudSpeechOffset(
-                speakTextLength, exoPlayer.currentPosition, exoPlayer.duration
-            )
-            upTtsProgress(progressBase + lastOffset + 1)
-            // Read the media clock rather than advancing through characters on an independent timer.
-            // Pauses, buffering, speed changes and seeks can never run the subtitles ahead of audio.
-            var lastSubtitleAt = android.os.SystemClock.elapsedRealtime()
-            var lastSubtitleOffset = lastOffset
+            var lastOffset = -1
+            var lastSubtitle: ReadAloudCursor? = null
+            var lastTime = -1L
+            var lastDuration = 0L
+            var timing: ReadAloudSpeechTiming? = null
             while (activeGeneration == progressGeneration && ownsPlaybackState() && !isPreparingReadAloud && !pause &&
-                exoPlayer.currentMediaItem?.mediaId == mediaId
+                exoPlayer.currentMediaItem?.mediaId == media.mediaId
             ) {
                 if (exoPlayer.playbackState == Player.STATE_ENDED ||
                     exoPlayer.playbackState == Player.STATE_IDLE) return@launch
                 if (exoPlayer.isPlaying && exoPlayer.duration > 0L) {
-                    val offset = estimateReadAloudSpeechOffset(
-                        speakTextLength, exoPlayer.currentPosition, exoPlayer.duration
-                    )
-                    val position = progressBase + offset + 1
+                    if (lastDuration != exoPlayer.duration) {
+                        timing = loadSpeechTiming(media, range.spoken)
+                        if (activeGeneration != progressGeneration || !ownsPlaybackState() || pause ||
+                            exoPlayer.currentMediaItem?.mediaId != media.mediaId
+                        ) return@launch
+                    }
+                    // IO 结束后再采样，倍速只影响染色过渡的时长，不二次缩放媒体时钟。
+                    val duration = exoPlayer.duration
+                    val ms = exoPlayer.currentPosition
+                    val cursor = range.cursor(base, ms, duration, TtsPlayerFactory.currentPlaybackSpeed(exoPlayer), timing)
+                    val subtitle = lastSubtitle?.takeIf {
+                        duration == lastDuration && ms >= lastTime && it.start > cursor.start
+                    } ?: cursor
+                    // 阅读页翻页及历史记录保持原有的正文进度，不使用染色末端。
+                    val offset = estimateReadAloudSpeechOffset(item.text.length, ms, duration)
+                    val position = base + offset + 1
                     if (pageIndex + 1 < readAloudPageCount(textChapter)
                         && position > readAloudPageStart(textChapter, pageIndex + 1)
                     ) {
                         pageIndex++
                         moveReadAloudPage(true)
-                        upTtsProgress(position)
-                    } else if (needsLayoutProgress && offset != lastOffset) {
-                        upTtsProgress(position)
-                    } else if (offset != lastSubtitleOffset &&
-                        android.os.SystemClock.elapsedRealtime() - lastSubtitleAt >= 180L
-                    ) {
-                        publishSubtitleProgress(position)
-                        lastSubtitleOffset = offset
-                        lastSubtitleAt = android.os.SystemClock.elapsedRealtime()
+                        upTtsProgress(position, subtitle)
+                    } else if (lastSubtitle == null || needsLayoutProgress && offset != lastOffset) {
+                        upTtsProgress(position, subtitle)
+                    } else if (subtitle != lastSubtitle) {
+                        publishSubtitleProgress(subtitle)
                     }
+                    lastSubtitle = subtitle
                     lastOffset = offset
+                    lastTime = ms
+                    lastDuration = duration
                 }
-                val playbackRate = TtsPlayerFactory.currentPlaybackSpeed(exoPlayer).coerceAtLeast(0.1f)
-                val sleep = (exoPlayer.duration.coerceAtLeast(1L) / speakTextLength / playbackRate)
-                    .toLong().coerceIn(50L, 200L)
-                delay(sleep)
+                delay(if (exoPlayer.isPlaying) SUBTITLE_TICK_MS else 100L)
             }
         }
     }
@@ -1804,6 +1907,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     }
 
     override fun refreshTtsRoute() {
+        cancelPreparedSeek()
         cancelBackgroundStoryboardPreload()
         cancelNextStoryboardPreload()
         nextChapterPlaybackPlan = null
@@ -1811,6 +1915,8 @@ class HttpReadAloudService : BaseReadAloudService(),
         playIndexJob?.cancel()
         downloadTask?.cancel()
         exoPlayer.stop()
+        // 失败暂停期间的设置变更只撤销旧队列，下一次用户播放才重新准备。
+        if (preparationFailed) return
         if (!pause) {
             postEvent(EventBus.ALOUD_STATE, Status.LOADING)
         }
@@ -1860,15 +1966,14 @@ class HttpReadAloudService : BaseReadAloudService(),
         speakItemIndex = 0
         playlistChapterIndex = -1
         playlistParagraphs = emptyList()
-        pendingPlaylistSeek = null
-        preparedSeekInProgress = false
+        cancelPreparedSeek()
         updatePreparationStage(BaseReadAloudService.PREPARATION_CASTING)
         postEvent(EventBus.ALOUD_STATE, Status.LOADING)
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         super.onPlaybackStateChanged(playbackState)
-        if (!ownsPlaybackState() || isPreparingReadAloud || playbackState != exoPlayer.playbackState) return
+        if (!ownsPlaybackState() || preparationFailed || isPreparingReadAloud || playbackState != exoPlayer.playbackState) return
         when (playbackState) {
             Player.STATE_IDLE -> {
                 // 空闲
@@ -1881,8 +1986,10 @@ class HttpReadAloudService : BaseReadAloudService(),
             }
 
             Player.STATE_READY -> {
-                // 准备好
-                applyPendingPlaylistSeek()
+                if (pendingPlaylistSeek != null) {
+                    applyPendingPlaylistSeek()
+                    return
+                }
                 preparedSeekInProgress = false
                 updatePreparationStage(BaseReadAloudService.PREPARATION_NONE)
                 if (pause) return
@@ -1991,8 +2098,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         speakItemIndex = identity.itemIndex
         playlistChapterIndex = plan.chapterIndex
         playlistParagraphs = plan.contentList
-        pendingPlaylistSeek = null
-        preparedSeekInProgress = false
+        cancelPreparedSeek()
         ttsRouter = plan.router
         nowSpeak = item.paragraphIndex
         paragraphStartPos = 0
@@ -2006,7 +2112,8 @@ class HttpReadAloudService : BaseReadAloudService(),
         )
         updatePreparationStage(BaseReadAloudService.PREPARATION_NONE)
         notifySeamlessChapterChanged()
-        upTtsProgress(readAloudNumber + item.start + 1)
+        val start = readAloudNumber + item.start
+        upTtsProgress(start + 1, ReadAloudCursor(start))
         updateSeamlessChapterBufferProgress(plan)
         if (plan.productionComplete) {
             seamlessChapterPlan = null
@@ -2029,16 +2136,7 @@ class HttpReadAloudService : BaseReadAloudService(),
         ) return
         val itemIndex = currentSpeakItemIndex(mediaItem) ?: return
         logFirstPlayback()
-        val pendingSeek = pendingPlaylistSeek
-        if (pendingSeek != null) {
-            if (itemIndex != pendingSeek.target.itemIndex) return
-            applyPendingPlaylistSeek()
-            if (pendingPlaylistSeek == null && exoPlayer.playbackState == Player.STATE_READY) {
-                preparedSeekInProgress = false
-                if (!pause) upPlayPos()
-            }
-            return
-        }
+        if (pendingPlaylistSeek != null) return
         val previousIndex = speakItemIndex
         if (!shouldSyncReadAloudMediaItemTransition(
                 playlistChanged = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
@@ -2056,6 +2154,7 @@ class HttpReadAloudService : BaseReadAloudService(),
     override fun onPlayerError(error: PlaybackException) {
         super.onPlayerError(error)
         if (!ownsPlaybackState()) return
+        cancelPreparedSeek()
         AppLog.put("朗读错误\n${contentList[nowSpeak]}", error)
         deleteCurrentSpeakFile()
         playErrorNo++
@@ -2077,7 +2176,8 @@ class HttpReadAloudService : BaseReadAloudService(),
     private fun deleteCurrentSpeakFile() {
         val mediaItem = exoPlayer.currentMediaItem ?: return
         val filePath = mediaItem.localConfiguration!!.uri.path!!
-        File(filePath).delete()
+        val file = File(filePath)
+        if (file.delete()) file.speechMarksFile().delete()
     }
 
     override fun aloudServicePendingIntent(actionStr: String): PendingIntent? {
@@ -2106,9 +2206,14 @@ class HttpReadAloudService : BaseReadAloudService(),
         val profile: TtsPlaybackProfile,
     )
 
-    private data class PendingPlaylistSeek(
-        val target: ReadAloudPreparedPlaybackTarget,
-        val positionApplied: Boolean
+    private class PendingPlaylistSeek(val target: ReadAloudPreparedPlaybackTarget) {
+        var job: Job? = null
+    }
+
+    private data class MediaSpeechTiming(
+        val mediaId: String,
+        val durationMs: Long,
+        val timing: ReadAloudSpeechTiming?,
     )
 
     private data class RouteWarningTracker(

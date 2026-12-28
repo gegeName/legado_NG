@@ -1,55 +1,53 @@
 package io.legado.app.ui.book.read.aloud
 
-import io.legado.app.model.ReadBook
-
-import androidx.annotation.DrawableRes
-import androidx.compose.animation.Crossfade
+import android.os.Build
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,18 +55,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -77,6 +76,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -87,7 +87,10 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -104,10 +107,17 @@ import io.legado.app.R
 import io.legado.app.help.bgm.BgmRepository
 import io.legado.app.help.config.ListeningMotionEffect
 import io.legado.app.help.config.ListeningMotionSettings
+import io.legado.app.help.config.ReadAloudPlayerBackground
 import io.legado.app.help.config.ReadAloudPlayerDisplaySettings
+import io.legado.app.help.tts.ReadAloudCursor
+import io.legado.app.model.ReadBook
 import io.legado.app.ui.book.listen.ListeningCoverArtwork
 import io.legado.app.ui.design.components.compose.NgContentTypography
 import io.legado.app.ui.design.components.compose.NgDefaultBookCover
+import io.legado.app.ui.design.components.compose.NgDrawerBackdropSource
+import io.legado.app.ui.design.components.compose.NgLiquidGlassBackdropProvider
+import io.legado.app.ui.design.components.compose.ngRecordLiquidGlassBackdrop
+import io.legado.app.ui.design.components.compose.rememberNgLiquidGlassBackdrop
 import io.legado.app.ui.design.theme.NgTheme
 import kotlin.math.PI
 import kotlin.math.abs
@@ -116,9 +126,22 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal enum class ReadAloudPlayerPage {
-    COVER,
-    TEXT,
+    DIALOGUE, COVER, TEXT,
 }
+
+private val coverOnly = listOf(ReadAloudPlayerPage.COVER)
+private val singleVoicePages = listOf(ReadAloudPlayerPage.COVER, ReadAloudPlayerPage.TEXT)
+private val multiVoicePages = listOf(ReadAloudPlayerPage.DIALOGUE) + singleVoicePages
+
+internal val ReadAloudPlayerDisplaySettings.pages: List<ReadAloudPlayerPage>
+    get() = when {
+        !showPageIndicator -> coverOnly
+        dialogue == null -> singleVoicePages
+        else -> multiVoicePages
+    }
+
+internal fun ReadAloudPlayerDisplaySettings.resolvePage(page: ReadAloudPlayerPage) =
+    if (page in pages) page else ReadAloudPlayerPage.COVER
 
 internal data class ReadAloudPlayerUiState(
     val bookName: String = "阅读NG",
@@ -132,6 +155,11 @@ internal data class ReadAloudPlayerUiState(
     val page: ReadAloudPlayerPage = ReadAloudPlayerPage.COVER,
     val paragraphs: List<ReadAloudParagraphUi> = emptyList(),
     val currentParagraphIndex: Int = 0,
+    val dialogueChapter: DialogueChapter? = null,
+    val chapterIndex: Int = -1,
+    val subtitleCursor: ReadAloudCursor = ReadAloudCursor(0),
+    val dialoguePreviewHeight: Int = 0,
+    val dialogueSeek: Int = 0,
     val progressMax: Int = 0,
     val progress: Int = 0,
     val bufferedProgress: Int = 0,
@@ -139,7 +167,6 @@ internal data class ReadAloudPlayerUiState(
     val isPreparing: Boolean = false,
     val timerLabel: String = "定时",
     val speedLabel: String = "1.0x",
-    val engineLabel: String = "选择发音人",
     val motionSettings: ListeningMotionSettings = ListeningMotionSettings(),
     val displaySettings: ReadAloudPlayerDisplaySettings = ReadAloudPlayerDisplaySettings(),
 )
@@ -155,13 +182,16 @@ internal sealed interface ReadAloudPlayerAction {
     data object More : ReadAloudPlayerAction
     data object Mode : ReadAloudPlayerAction
     data object Catalog : ReadAloudPlayerAction
-    data object Voice : ReadAloudPlayerAction
     data object TogglePlay : ReadAloudPlayerAction
     data object PreviousChapter : ReadAloudPlayerAction
     data object NextChapter : ReadAloudPlayerAction
     data class SelectPage(val page: ReadAloudPlayerPage) : ReadAloudPlayerAction
+    data class SelectParagraph(val index: Int, val paragraph: ReadAloudParagraphUi) : ReadAloudPlayerAction
     data class SeekPreview(val paragraphIndex: Int) : ReadAloudPlayerAction
     data object SeekFinished : ReadAloudPlayerAction
+    data object SeekCancelled : ReadAloudPlayerAction
+    data class PlayLine(val chapter: DialogueChapter, val line: DialogueLine) : ReadAloudPlayerAction
+    data class SpeakerLines(val chapter: DialogueChapter, val speaker: DialogueSpeaker) : ReadAloudPlayerAction
 }
 
 @Composable
@@ -169,6 +199,7 @@ internal fun ReadAloudPlayerScreen(
     state: ReadAloudPlayerUiState,
     windowEnvironment: ListeningWindowEnvironment,
     onPaneLayoutChanged: (ListeningPaneLayout?) -> Unit,
+    onCoverPaletteChanged: (SoftLightPalette) -> Unit,
     onAction: (ReadAloudPlayerAction) -> Unit,
 ) {
     val context = LocalContext.current
@@ -179,12 +210,20 @@ internal fun ReadAloudPlayerScreen(
         onDispose { reportPaneLayout(null) }
     }
     val useNoCoverFallback = state.coverPath.isNullOrBlank()
-    val artwork by ListeningCoverArtwork.remember(
-        context = context,
-        cacheKey = state.bookUrl.ifBlank { state.coverPath.orEmpty() },
-        path = state.coverPath,
-        sourceOrigin = state.sourceOrigin,
-    )
+    val artworkKey = remember(state.bookUrl, state.coverPath, state.sourceOrigin) {
+        "${state.bookUrl}|${state.coverPath.orEmpty()}|${state.sourceOrigin.orEmpty()}"
+    }
+    // 换书时立即丢弃上本书的位图和色板，避免异步加载期间抽屉串色。
+    val artwork by key(artworkKey) {
+        ListeningCoverArtwork.remember(
+            context = context,
+            cacheKey = artworkKey,
+            path = state.coverPath,
+            sourceOrigin = state.sourceOrigin,
+        )
+    }
+    val palette = rememberReadAloudCoverPalette(artwork)
+    LaunchedEffect(palette) { onCoverPaletteChanged(palette) }
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
             val position = coordinates.positionInWindow()
@@ -195,7 +234,8 @@ internal fun ReadAloudPlayerScreen(
             )
         },
     ) {
-        val twoPane = shouldUseListeningTwoPane(windowEnvironment, maxWidth.value, maxHeight.value)
+        val twoPane = state.displaySettings.showPageIndicator &&
+            shouldUseListeningTwoPane(windowEnvironment, maxWidth.value, maxHeight.value)
         val measuredBounds = windowBounds?.takeIf {
             it.width == constraints.maxWidth && it.height == constraints.maxHeight
         }
@@ -213,40 +253,51 @@ internal fun ReadAloudPlayerScreen(
         LaunchedEffect(paneLayout) {
             reportPaneLayout(paneLayout)
         }
-        val fontScale = density.fontScale
-        val compactCover = maxHeight < 820.dp + (50f * (fontScale - 1f).coerceAtLeast(0f)).dp
-        Box(modifier = Modifier.fillMaxSize()) {
-            ListeningPlayerBackground(
-                artwork = artwork,
-                useNoCoverFallback = useNoCoverFallback,
-            )
-            when (state.motionSettings.effect) {
-                ListeningMotionEffect.FLAME -> {
-                    ReadAloudFireMotionBackground(settings = state.motionSettings)
-                }
-
-                ListeningMotionEffect.FLUID -> {
-                    ReadAloudFluidMotionBackground(settings = state.motionSettings)
-                }
-
-                ListeningMotionEffect.PACKAGE -> {
-                    ReadAloudEffectPackageBackground(state.motionSettings, ReadBook.book, state.sourceOrigin)
+        val compact = maxHeight < 740.dp || twoPane
+        val toolbarTop = (WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 3.dp)
+            .coerceAtLeast(27.dp)
+        val bottomPadding = (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp)
+            .coerceAtLeast(if (compact) 24.dp else 43.dp)
+        val controlsExpanded = rememberPlayerControlsExpanded(state)
+        val backdrop = rememberNgLiquidGlassBackdrop()
+        val recordBackdrop = NgTheme.usesLiquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val background = state.displaySettings.background(state.motionSettings.enabled)
+        val motionEnabled = background == ReadAloudPlayerBackground.MOTION
+        // 抽屉在另一个窗口，仅共享背景，不要把字幕和播放控件一起录进去。
+        NgDrawerBackdropSource(Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .then(if (recordBackdrop) Modifier.ngRecordLiquidGlassBackdrop(backdrop) else Modifier),
+            ) {
+                if (background == ReadAloudPlayerBackground.SOFT_LIGHT) {
+                    ReadAloudSoftLightBackground(palette)
+                } else {
+                    // 动效使用原来的封面底图和遮罩，柔光只用于静态背景。
+                    ListeningPlayerBackground(
+                        artwork = artwork,
+                        useNoCoverFallback = useNoCoverFallback,
+                        softenCoverShade = !motionEnabled,
+                    )
+                    if (motionEnabled) {
+                        when (state.motionSettings.effect) {
+                            ListeningMotionEffect.FLAME -> ReadAloudFireMotionBackground(state.motionSettings)
+                            ListeningMotionEffect.FLUID -> ReadAloudFluidMotionBackground(state.motionSettings)
+                            ListeningMotionEffect.PACKAGE -> ReadAloudEffectPackageBackground(
+                                state.motionSettings, ReadBook.book, state.sourceOrigin,
+                            )
+                        }
+                        val backgroundOnly = !twoPane && !controlsExpanded.value &&
+                            state.page == ReadAloudPlayerPage.COVER && with(state.displaySettings) {
+                                !showCover && !showBookName && !showSubtitle
+                            }
+                        PlayerControlShade(compact, backgroundOnly)
+                    }
                 }
             }
         }
-        PlayerContent(
-            state = state,
-            artwork = artwork,
-            twoPane = twoPane,
-            compactCover = compactCover,
-            onAction = onAction,
-        )
-        PlayerTopBar(
-            selectedPage = state.page,
-            showPageIndicator = state.displaySettings.showPageIndicator && !twoPane,
-            onClose = { onAction(ReadAloudPlayerAction.Close) },
-            onOpenBgm = { onAction(ReadAloudPlayerAction.BackgroundMusic) },
-        )
+        NgLiquidGlassBackdropProvider(backdrop) {
+            PlayerContent(state, artwork, twoPane, compact, toolbarTop, bottomPadding, controlsExpanded, onAction)
+        }
     }
 }
 
@@ -254,6 +305,7 @@ internal fun ReadAloudPlayerScreen(
 internal fun ListeningPlayerBackground(
     artwork: ImageBitmap?,
     useNoCoverFallback: Boolean,
+    softenCoverShade: Boolean = false,
 ) {
     if (useNoCoverFallback) {
         NoCoverPlayerBackground()
@@ -290,8 +342,8 @@ internal fun ListeningPlayerBackground(
                     Brush.verticalGradient(
                         0.00f to Color.Black.copy(alpha = 0.18f),
                         0.42f to Color.Black.copy(alpha = 0.36f),
-                        0.68f to Color.Black.copy(alpha = 0.76f),
-                        1.00f to Color.Black.copy(alpha = 0.90f),
+                        0.68f to Color.Black.copy(alpha = if (softenCoverShade) 0.48f else 0.76f),
+                        1.00f to Color.Black.copy(alpha = if (softenCoverShade) 0.65f else 0.90f),
                     )
                 ),
         )
@@ -368,70 +420,117 @@ private fun NoCoverPlayerBackground() {
     }
 }
 
+/** 只托住前景内容，保留海面和画面中央的原始亮度。 */
 @Composable
-private fun PlayerTopBar(
-    selectedPage: ReadAloudPlayerPage,
-    showPageIndicator: Boolean,
-    onClose: () -> Unit,
-    onOpenBgm: () -> Unit,
-) {
+private fun PlayerControlShade(compact: Boolean, backgroundOnly: Boolean) {
+    val opacity by animateFloatAsState(
+        if (backgroundOnly) .26f else 1f, animationSpec = tween(210), label = "controlShade",
+    )
     Box(
-        modifier = Modifier
-            .fillMaxSize(),
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 16.dp, top = 32.dp)
-                .size(38.dp),
-        ) {
-            PlayerTranslucentSurface(
-                modifier = Modifier.fillMaxSize(),
-                shape = CircleShape,
-                containerAlpha = 0.54f,
-                elevation = 3.dp,
-            ) {}
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_read_aloud_chevron_down),
-                    contentDescription = "关闭听书界面",
-                    tint = Color(NgTheme.colors.onSurface),
-                    modifier = Modifier.size(22.dp),
-                )
+        Modifier.fillMaxSize().drawWithCache {
+            val height = (if (compact) 282.dp else 352.dp).toPx().coerceAtMost(size.height)
+            val gradient = Brush.verticalGradient(
+                0f to Color(0x0001132B),
+                .23f to Color(0x49010F25),
+                .4f to Color(0x7301132B),
+                .7f to Color(0x96011127),
+                1f to Color(0xBD000B1C),
+                startY = size.height - height,
+                endY = size.height,
+            )
+            val toolbar = Brush.verticalGradient(
+                listOf(Color(0x3500091C), Color.Transparent),
+                endY = 110.dp.toPx(),
+            )
+            onDrawBehind {
+                drawRect(gradient, alpha = .92f * opacity)
+                drawRect(toolbar, alpha = opacity)
             }
         }
-        ListeningBgmEntry(
-            onClick = onOpenBgm,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 27.dp, end = 11.dp),
+    )
+}
+
+@Composable
+internal fun PlayerTopBar(
+    selectedPage: ReadAloudPlayerPage,
+    toolbarTop: Dp,
+    pages: List<ReadAloudPlayerPage>,
+    onPageClick: (Int) -> Unit,
+    onAction: (ReadAloudPlayerAction) -> Unit,
+) {
+    Box(Modifier.fillMaxWidth().padding(start = 11.dp, top = toolbarTop, end = 11.dp)) {
+        PlayerTopButton(
+            R.drawable.ic_read_aloud_chevron_down, "关闭听书界面",
+            ReadAloudPlayerColors.text, { onAction(ReadAloudPlayerAction.Close) }, Modifier.align(Alignment.CenterStart),
         )
-        if (showPageIndicator) {
+        ListeningBgmEntry(
+            onClick = { onAction(ReadAloudPlayerAction.BackgroundMusic) },
+            modifier = Modifier.align(Alignment.CenterEnd),
+            forReadAloud = true,
+        )
+        if (pages.size > 1) {
+            val gap = 7.dp
             Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 50.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.align(Alignment.Center).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ReadAloudPlayerPage.entries.forEach { page ->
+                pages.forEachIndexed { index, page ->
                     val selected = page == selectedPage
-                    Box(
-                        modifier = Modifier
-                            .width(if (selected) 24.dp else 6.dp)
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Color(NgTheme.colors.onSurface).copy(
-                                    alpha = if (selected) 0.82f else 0.28f
-                                )
-                            )
+                    val label = stringResource(
+                        when (page) {
+                            ReadAloudPlayerPage.DIALOGUE -> R.string.read_aloud_dialogue
+                            ReadAloudPlayerPage.COVER -> R.string.listening_display_cover
+                            ReadAloudPlayerPage.TEXT -> R.string.main_body
+                        }
                     )
+                    val width by animateDpAsState(if (selected) 24.dp else 6.dp, tween(220), label = "pageDot")
+                    Box(
+                        modifier = Modifier.size(width = width + gap * 2, height = 48.dp)
+                            .selectable(
+                                selected = selected, role = Role.Tab,
+                                interactionSource = remember { MutableInteractionSource() }, indication = null,
+                                onClick = { onPageClick(index) },
+                            )
+                            .semantics { contentDescription = label },
+                        // 将两侧标记向中心靠，留白移到外侧。两页和三页的可见间距均为 7dp。
+                        contentAlignment = BiasAlignment(pages.lastIndex / 2f - index, 0f),
+                    ) {
+                        Box(
+                            Modifier.width(width).height(5.dp).clip(CircleShape)
+                                .background(ReadAloudPlayerColors.text.copy(alpha = if (selected) .82f else .28f))
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun PlayerTopButton(
+    icon: Int,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    onLongClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val button = modifier.size(48.dp).clip(CircleShape)
+    Box(
+        modifier = if (onLongClick == null) button.clickable(role = Role.Button, onClick = onClick)
+        else button.combinedClickable(
+            role = Role.Button, onLongClickLabel = onLongClickLabel,
+            onLongClick = onLongClick, onClick = onClick,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(38.dp).playerGlass(CircleShape, Color(0x25AEDAFF), Color(0x185299E2)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), label, tint = tint, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -440,8 +539,17 @@ private fun PlayerTopBar(
 internal fun ListeningBgmEntry(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    forReadAloud: Boolean = false,
 ) {
     val settings by BgmRepository.settings.collectAsState()
+    if (forReadAloud) {
+        PlayerTopButton(
+            R.drawable.ic_bgm_listening_entry, "配乐",
+            if (settings.enabled) ReadAloudPlayerColors.accent else ReadAloudPlayerColors.text,
+            onClick, modifier,
+        )
+        return
+    }
     val contentColor = Color(if (settings.enabled) NgTheme.colors.primary else NgTheme.colors.onSurface)
     val interactionSource = remember { MutableInteractionSource() }
     Box(
@@ -470,319 +578,158 @@ internal fun ListeningBgmEntry(
     }
 }
 
+/** 字幕贴近工具区，书封按可用行数预留固定空间，换句时不随卡片一起上下跳动。 */
 @Composable
-private fun PlayerContent(
+internal fun PlayerCoverPage(
     state: ReadAloudPlayerUiState,
     artwork: ImageBitmap?,
-    twoPane: Boolean,
-    compactCover: Boolean,
-    onAction: (ReadAloudPlayerAction) -> Unit,
-) {
-    var horizontalDrag by remember { mutableFloatStateOf(0f) }
-    val textListState = rememberLazyListState()
-    val bottomPadding = WindowInsets.navigationBars.asPaddingValues()
-        .calculateBottomPadding().coerceAtLeast(16.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(state.page, state.displaySettings.showPageIndicator, twoPane) {
-                if (twoPane || !state.displaySettings.showPageIndicator) return@pointerInput
-                detectHorizontalDragGestures(
-                    onDragStart = { horizontalDrag = 0f },
-                    onHorizontalDrag = { _, amount -> horizontalDrag += amount },
-                    onDragCancel = { horizontalDrag = 0f },
-                    onDragEnd = {
-                        when {
-                            horizontalDrag < -64.dp.toPx() -> {
-                                onAction(
-                                    ReadAloudPlayerAction.SelectPage(ReadAloudPlayerPage.TEXT)
-                                )
-                            }
-                            horizontalDrag > 64.dp.toPx() -> {
-                                onAction(
-                                    ReadAloudPlayerAction.SelectPage(ReadAloudPlayerPage.COVER)
-                                )
-                            }
-                        }
-                        horizontalDrag = 0f
-                    },
-                )
-            },
-    ) {
-        if (twoPane) {
-            PlayerTwoPane(
-                state = state,
-                artwork = artwork,
-                textListState = textListState,
-                bottomPadding = bottomPadding,
-                onAction = onAction,
-            )
-            return@Box
-        }
-        Crossfade(
-            targetState = state.page,
-            animationSpec = tween(durationMillis = 260),
-            label = "readAloudPlayerPage",
-        ) { page ->
-            when (page) {
-                ReadAloudPlayerPage.COVER -> if (compactCover) {
-                    PlayerConstrainedCoverPage(
-                        state = state,
-                        artwork = artwork,
-                        contentPadding = PaddingValues(
-                            start = 28.dp, top = 76.dp, end = 28.dp, bottom = bottomPadding,
-                        ),
-                        onAction = onAction,
-                    )
-                } else {
-                    PlayerCoverPage(
-                        state = state,
-                        artwork = artwork,
-                        onCoverClick = { onAction(ReadAloudPlayerAction.OpenBookInfo) },
-                        onAction = onAction,
-                    )
-                }
-                ReadAloudPlayerPage.TEXT -> PlayerTextPage(
-                    state = state,
-                    artwork = artwork,
-                    textListState = textListState,
-                    onAction = onAction,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayerTwoPane(
-    state: ReadAloudPlayerUiState,
-    artwork: ImageBitmap?,
-    textListState: LazyListState,
-    bottomPadding: Dp,
-    onAction: (ReadAloudPlayerAction) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxSize()
-            .padding(
-                start = LISTENING_PANE_HORIZONTAL_PADDING_DP.dp,
-                top = 76.dp,
-                end = LISTENING_PANE_HORIZONTAL_PADDING_DP.dp,
-                bottom = bottomPadding,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(LISTENING_PANE_GAP_DP.dp),
-    ) {
-        PlayerConstrainedCoverPage(
-            state = state,
-            artwork = artwork,
-            modifier = Modifier.weight(LISTENING_CONTROLS_PANE_WEIGHT),
-            onAction = onAction,
-        )
-        PlayerTextScene(
-            state = state,
-            artwork = artwork,
-            listState = textListState,
-            modifier = Modifier.weight(1f - LISTENING_CONTROLS_PANE_WEIGHT),
-        )
-    }
-}
-
-/** Measure the controls first; the upper content can shrink or scroll. */
-@Composable
-private fun PlayerConstrainedCoverPage(
-    state: ReadAloudPlayerUiState,
-    artwork: ImageBitmap?,
+    compact: Boolean,
+    short: Boolean,
     onAction: (ReadAloudPlayerAction) -> Unit,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(0.dp),
+    inPane: Boolean = false,
 ) {
     val display = state.displaySettings
-    val fontScale = LocalDensity.current.fontScale
-    Column(
-        modifier = modifier.fillMaxSize().padding(contentPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val coverHeight = (maxHeight * 0.45f).coerceIn(96.dp, 216.dp)
-            val titleHeight = if (display.showBookName) (50f * fontScale).dp + 10.dp else 35.dp
-            val summaryHeight = (maxHeight - coverHeight - titleHeight - 12.dp)
-                .coerceIn(96.dp, 212.dp)
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                    .heightIn(min = maxHeight),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                if (display.showCover) {
-                    PlayerCover(
-                        artwork = artwork,
-                        fallbackTitle = if (display.showBookName) state.bookName else "",
-                        fallbackAuthor = state.bookAuthor,
-                        useNoCoverFallback = state.coverPath.isNullOrBlank(),
-                        contentDescription = state.bookName,
-                        modifier = Modifier.size(width = coverHeight * (152f / 216f), height = coverHeight)
-                            .clickable { onAction(ReadAloudPlayerAction.OpenBookInfo) },
-                        cornerRadius = 10.dp,
-                        ambientGlow = true,
-                    )
-                } else {
-                    Spacer(Modifier.size(width = coverHeight * (152f / 216f), height = coverHeight))
+    val side = when {
+        inPane -> 0.dp
+        compact -> 22.dp
+        else -> 28.dp
+    }
+    BoxWithConstraints(modifier.padding(horizontal = side)) {
+        val density = LocalDensity.current
+        val maxLines = if (short) 2 else if (compact) 3 else 4
+        val cardPadding = if (short) 9.dp else if (compact) 13.dp else 17.dp
+        val cardGap = if (short) 6.dp else if (compact) 10.dp else 14.dp
+        val captionHeight = with(density) { (if (compact) 23.sp else 26.sp).toDp() * maxLines }
+        val chapterHeight = with(density) { (if (compact) 21.sp else 24.sp).toDp() }
+        val cardHeight = chapterHeight + cardGap + captionHeight + cardPadding * 2
+        val simpleHeight = with(density) {
+            21.sp.toDp() + (if (compact) 24.sp else 29.sp).toDp() * 2 + if (compact) 8.dp else 13.dp
+        }
+        val captionSpace = if (display.showSubtitle) maxOf(cardHeight, simpleHeight) else 0.dp
+        val hasBook = display.showCover || display.showBookName
+        val gap = if (!hasBook || !display.showSubtitle) 0.dp else if (short) 8.dp
+            else (maxHeight * .04f).coerceIn(12.dp, 24.dp)
+        val titleGap = if (!display.showCover || !display.showBookName) 0.dp else if (short) 6.dp
+            else (maxHeight * .032f).coerceIn(9.dp, 18.dp)
+        val titleStyle = LocalTextStyle.current.copy(
+            fontSize = if (compact) 17.sp else 19.sp,
+            lineHeight = if (compact) 24.sp else 27.sp,
+            fontWeight = NgContentTypography.nameWeight,
+            textAlign = TextAlign.Center,
+            shadow = Shadow(Color(0xFF00102D), Offset(0f, 3f), 16f),
+        )
+        val width = constraints.maxWidth
+        val measurer = rememberTextMeasurer()
+        val titleHeight = if (display.showBookName) {
+            remember(state.bookName, titleStyle, width, density, measurer) {
+                val size = measurer.measure(
+                    state.bookName, style = titleStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = width),
+                ).size
+                with(density) { size.height.toDp() }
+            }
+        } else 0.dp
+        val minBookHeight = titleHeight + titleGap + if (display.showCover) 68.dp else 0.dp
+        val bookHeight = maxOf(minBookHeight, maxHeight - captionSpace - gap)
+        val coverHeight = minOf(
+            (maxHeight * .48f).coerceIn(68.dp, 216.dp),
+            (bookHeight - titleHeight - titleGap).coerceAtLeast(0.dp),
+            maxWidth * .65f * (216f / 152f),
+        )
+        val titleOnly = !display.showCover && display.showSubtitle
+        val titleTop = if (titleOnly) {
+            (maxHeight * .1f).coerceIn(12.dp, 58.dp).coerceAtMost((bookHeight - titleHeight).coerceAtLeast(0.dp))
+        } else 0.dp
+        val bodyHeight = bookHeight + gap + captionSpace
+        val scroll = rememberScrollState()
+        Box(
+            Modifier.fillMaxWidth()
+                .then(if (bodyHeight > maxHeight) Modifier.verticalScroll(scroll) else Modifier)
+                .height(bodyHeight),
+        ) {
+            if (hasBook) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().height(bookHeight).padding(top = titleTop),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(
+                        titleGap, if (titleOnly) Alignment.Top else Alignment.CenterVertically,
+                    ),
+                ) {
+                    if (display.showCover) {
+                        PlayerCover(
+                            artwork = artwork,
+                            fallbackTitle = if (display.showBookName) state.bookName else "",
+                            fallbackAuthor = state.bookAuthor,
+                            useNoCoverFallback = state.coverPath.isNullOrBlank(),
+                            contentDescription = state.bookName,
+                            modifier = Modifier.size(width = coverHeight * (152f / 216f), height = coverHeight)
+                                .clickable { onAction(ReadAloudPlayerAction.OpenBookInfo) },
+                            cornerRadius = 10.dp,
+                            ambientGlow = true,
+                        )
+                    }
+                    if (display.showBookName) {
+                        Text(
+                            text = state.bookName, modifier = Modifier.fillMaxWidth(),
+                            color = ReadAloudPlayerColors.text, style = titleStyle,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                if (display.showBookName) {
-                    Text(
-                        text = state.bookName,
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                        color = Color(NgTheme.colors.onSurface),
-                        fontSize = 20.sp,
-                        lineHeight = 25.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else Spacer(Modifier.height(35.dp))
-                if (display.showSubtitle) {
-                    PlayerCoverInfoCard(state, Modifier.padding(top = 12.dp), height = summaryHeight)
+            }
+            if (display.showSubtitle) {
+                Box(Modifier.align(Alignment.BottomCenter)) {
+                    if (display.simpleSubtitle) SimpleSubtitle(state, compact)
+                    else PlayerCoverInfoCard(state, compact, captionHeight, cardPadding, cardGap)
                 }
             }
         }
-        PlayerControls(state, onAction)
     }
-}
-
-@Composable
-private fun PlayerCoverPage(
-    state: ReadAloudPlayerUiState,
-    artwork: ImageBitmap?,
-    onCoverClick: () -> Unit,
-    onAction: (ReadAloudPlayerAction) -> Unit,
-) {
-    var titleLineCount by remember(state.bookName) { mutableIntStateOf(1) }
-    val display = state.displaySettings
-    val topPadding = if (display.showBookName && titleLineCount > 1) 52.dp else 76.dp
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 28.dp, top = topPadding, end = 28.dp, bottom = 46.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        if (display.showCover) {
-            PlayerCover(
-                artwork = artwork,
-                fallbackTitle = if (display.showBookName) state.bookName else "",
-                fallbackAuthor = state.bookAuthor,
-                useNoCoverFallback = state.coverPath.isNullOrBlank(),
-                contentDescription = state.bookName,
-                modifier = Modifier
-                    .size(width = 152.dp, height = 216.dp)
-                    .clickable(onClick = onCoverClick),
-                cornerRadius = 10.dp,
-                ambientGlow = true,
-            )
-        } else {
-            Spacer(modifier = Modifier.size(width = 152.dp, height = 216.dp))
-        }
-        if (display.showBookName) {
-            Text(
-                text = state.bookName,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                color = Color(NgTheme.colors.onSurface),
-                fontSize = 20.sp,
-                lineHeight = 25.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { titleLineCount = it.lineCount },
-            )
-        } else {
-            Spacer(modifier = Modifier.height(35.dp))
-        }
-        if (display.showSubtitle) {
-            PlayerCoverInfoCard(
-                state = state,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-        PlayerControls(state, onAction)
-    }
-}
-
-@Composable
-private fun PlayerTextPage(
-    state: ReadAloudPlayerUiState,
-    artwork: ImageBitmap?,
-    textListState: LazyListState,
-    onAction: (ReadAloudPlayerAction) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 28.dp, top = 82.dp, end = 28.dp, bottom = 46.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        PlayerTextScene(
-            state = state,
-            artwork = artwork,
-            listState = textListState,
-            modifier = Modifier.weight(1f),
-        )
-        PlayerControls(state, onAction)
-    }
-}
-
-/** Emit the original four children directly to retain the regular page's spacing. */
-@Composable
-private fun PlayerControls(state: ReadAloudPlayerUiState, onAction: (ReadAloudPlayerAction) -> Unit) {
-    PlayerQuickActions(state, onAction, Modifier.padding(top = 10.dp))
-    PlayerProgress(state, onAction, Modifier.padding(top = 4.dp))
-    PlayerControlDock(state, onAction, Modifier.offset(y = (-4).dp).padding(top = 4.dp))
-    PlayerVoicePill(
-        label = state.engineLabel,
-        onClick = { onAction(ReadAloudPlayerAction.Voice) },
-        modifier = Modifier.padding(top = 2.dp),
-    )
 }
 
 @Composable
 private fun PlayerCoverInfoCard(
     state: ReadAloudPlayerUiState,
-    modifier: Modifier = Modifier,
-    height: Dp = 212.dp,
+    compact: Boolean,
+    captionHeight: Dp,
+    padding: Dp,
+    gap: Dp,
 ) {
-    PlayerTranslucentSurface(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height),
-        shape = RoundedCornerShape(8.dp),
-        containerAlpha = 0.42f,
-        elevation = 7.dp,
-    ) {
+    PlayerGlassSurface(PlayerGlassPanel.SUBTITLE, Modifier.fillMaxWidth()) {
+        val shadow = with(LocalDensity.current) {
+            Shadow(Color(0x66002245), Offset(0f, 1.dp.toPx()), 8.dp.toPx())
+        }
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(
+                horizontal = if (compact) 13.dp else 17.dp, vertical = padding,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 text = state.chapterTitle,
-                color = Color(NgTheme.colors.onSurface),
-                fontSize = 18.sp,
-                lineHeight = 23.sp,
+                style = TextStyle(shadow = shadow),
+                color = ReadAloudPlayerColors.text,
+                fontSize = if (compact) 16.sp else 17.sp,
+                lineHeight = if (compact) 21.sp else 24.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(gap))
             FollowingSubtitleText(
                 text = state.subtitle,
                 offset = state.subtitleOffset,
                 playing = state.isPlaying,
-                color = Color(NgTheme.colors.onSurface).copy(alpha = 0.92f),
-                style = TextStyle(fontSize = 17.sp, lineHeight = 25.sp, textAlign = TextAlign.Center),
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                color = Color(0xFFE5F1FC),
+                style = TextStyle(
+                    shadow = shadow,
+                    fontSize = if (compact) 15.sp else 16.sp,
+                    lineHeight = if (compact) 23.sp else 26.sp,
+                    textAlign = TextAlign.Center,
+                ),
+                modifier = Modifier.fillMaxWidth().heightIn(max = captionHeight),
             )
         }
     }
@@ -798,6 +745,7 @@ internal fun FollowingSubtitleText(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     playing: Boolean = false,
+    linesPerStep: Int? = null,
 ) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -809,11 +757,17 @@ internal fun FollowingSubtitleText(
             measurer.measure(text, style = resolvedStyle, constraints = Constraints(maxWidth = width))
         }
         val line = if (text.isEmpty()) 0 else layout.getLineForOffset(offset.coerceIn(0, text.lastIndex))
-        val target = if (layout.lineCount == 0) 0 else readAloudSubtitleScrollOffset(
-            layout.size.height, height,
-            layout.getLineTop(line).roundToInt(),
-            layout.getLineBottom(line).roundToInt(),
-        )
+        val target = when {
+            layout.lineCount == 0 -> 0
+            // 简洁字幕按完整的两行跟随，避免读到第二行时提前滚出半行。
+            linesPerStep != null && linesPerStep > 0 ->
+                layout.getLineTop(line / linesPerStep * linesPerStep).roundToInt()
+            else -> readAloudSubtitleScrollOffset(
+                layout.size.height, height,
+                layout.getLineTop(line).roundToInt(),
+                layout.getLineBottom(line).roundToInt(),
+            )
+        }
         LaunchedEffect(text, target, scrollState.maxValue, playing) {
             if (scrollState.maxValue != Int.MAX_VALUE) {
                 scrollState.animateScrollTo(target.coerceIn(0, scrollState.maxValue))
@@ -829,36 +783,25 @@ internal fun FollowingSubtitleText(
 }
 
 @Composable
-private fun PlayerProgress(
-    state: ReadAloudPlayerUiState,
-    onAction: (ReadAloudPlayerAction) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ReadAloudProgressSlider(
-        value = state.progress,
-        bufferedValue = state.bufferedProgress,
-        max = state.progressMax,
-        enabled = state.progressMax > 0,
-        onValueChange = { onAction(ReadAloudPlayerAction.SeekPreview(it)) },
-        onValueChangeFinished = { onAction(ReadAloudPlayerAction.SeekFinished) },
-        modifier = modifier,
-    )
-}
-
-@Composable
 internal fun PlayerTextScene(
     state: ReadAloudPlayerUiState,
     artwork: ImageBitmap?,
     listState: LazyListState,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    short: Boolean = false,
+    onAction: (ReadAloudPlayerAction) -> Unit = {},
 ) {
     val display = state.displaySettings
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    var following by remember(state.paragraphs, state.dialogueSeek) { mutableStateOf(true) }
+    LaunchedEffect(dragged) { if (dragged) following = false }
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val activeParagraphStyle = TextStyle(
         fontFamily = NgTheme.fontFamily,
-        fontSize = 23.sp,
-        lineHeight = 34.sp,
+        fontSize = if (short) 20.sp else 23.sp,
+        lineHeight = if (short) 30.sp else 34.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val inactiveParagraphStyle = TextStyle(
@@ -871,15 +814,16 @@ internal fun PlayerTextScene(
     val currentIndex = state.currentParagraphIndex.takeIf {
         it in state.paragraphs.indices
     }
-    val horizontalPadding = with(density) { 2 * 22.dp.roundToPx() }
+    val side = if (compact) 15.dp else 22.dp
+    val horizontalPadding = with(density) { 2 * side.roundToPx() }
     val verticalPadding = with(density) { 2 * 24.dp.roundToPx() }
     val paragraphSpacing = with(density) { 24.dp.roundToPx() }
     val textWidth = (textViewportSize.width - horizontalPadding).coerceAtLeast(1)
     val usableHeight = (textViewportSize.height - verticalPadding).coerceAtLeast(1)
     val activeLayout = remember(
-        state.paragraphs, currentIndex, textViewportSize, density.density, density.fontScale, activeParagraphStyle,
+        state.paragraphs, currentIndex, textWidth, density.density, density.fontScale, activeParagraphStyle,
     ) {
-        if (currentIndex == null || textViewportSize == IntSize.Zero) null else textMeasurer.measure(
+        if (currentIndex == null || textWidth <= 1) null else textMeasurer.measure(
             text = state.paragraphs[currentIndex].text,
             style = activeParagraphStyle,
             constraints = Constraints(maxWidth = textWidth),
@@ -917,8 +861,8 @@ internal fun PlayerTextScene(
             activeLayout.getLineBottom(line).roundToInt(),
         )
     } else shortTarget?.let { it to 0 }
-    LaunchedEffect(state.paragraphs, currentIndex, scrollTarget, state.isPlaying) {
-        if (scrollTarget != null) {
+    LaunchedEffect(state.paragraphs, currentIndex, scrollTarget, state.isPlaying, following, state.dialogueSeek) {
+        if (following && !dragged && scrollTarget != null) {
             listState.animateScrollToItem(scrollTarget.first, scrollTarget.second)
         }
     }
@@ -926,8 +870,8 @@ internal fun PlayerTextScene(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp)
-                .padding(horizontal = 18.dp, vertical = 7.dp),
+                .height(if (!display.showCover && !display.showBookName) 42.dp else if (short) 58.dp else 72.dp)
+                .padding(horizontal = if (compact) 13.dp else 18.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (display.showCover) {
@@ -938,7 +882,7 @@ internal fun PlayerTextScene(
                     useNoCoverFallback = state.coverPath.isNullOrBlank(),
                     contentDescription = null,
                     modifier = Modifier
-                        .height(58.dp)
+                        .height(if (short) 44.dp else 58.dp)
                         .aspectRatio(0.72f),
                     cornerRadius = 8.dp,
                     compactFallback = true,
@@ -952,7 +896,7 @@ internal fun PlayerTextScene(
                 if (display.showBookName) {
                     Text(
                         text = state.bookName,
-                        color = Color(NgTheme.colors.onSurface),
+                        color = ReadAloudPlayerColors.text,
                         fontSize = 16.sp,
                         lineHeight = 20.sp,
                         fontWeight = NgContentTypography.nameWeight,
@@ -963,7 +907,7 @@ internal fun PlayerTextScene(
                 Text(
                     text = state.chapterTitle,
                     modifier = Modifier.padding(top = if (display.showBookName) 4.dp else 0.dp),
-                    color = Color(NgTheme.colors.onSurfaceVariant),
+                    color = ReadAloudPlayerColors.secondary,
                     fontSize = 13.sp,
                     lineHeight = 17.sp,
                     maxLines = 1,
@@ -971,25 +915,24 @@ internal fun PlayerTextScene(
                 )
             }
         }
-        if (!display.showSubtitle) {
-            Spacer(modifier = Modifier.fillMaxSize())
-        } else if (state.paragraphs.isEmpty()) {
+        if (state.paragraphs.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = state.subtitle,
-                    color = Color(NgTheme.colors.onSurfaceVariant),
+                    color = ReadAloudPlayerColors.secondary,
                     fontSize = 17.sp,
                     textAlign = TextAlign.Center,
                 )
             }
-        } else {
+        } else Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .onSizeChanged { textViewportSize = it },
+                    .onSizeChanged { textViewportSize = it }
+                    .playbackTextFade(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 22.dp,
+                    horizontal = side,
                     vertical = 24.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -1001,14 +944,27 @@ internal fun PlayerTextScene(
                     val active = index == state.currentParagraphIndex
                     Text(
                         text = item.text,
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(NgTheme.colors.onSurface).copy(
+                        modifier = Modifier.fillMaxWidth().clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = stringResource(R.string.read_aloud_locate_paragraph),
+                        ) {
+                            following = true
+                            onAction(ReadAloudPlayerAction.SelectParagraph(index, item))
+                        },
+                        color = ReadAloudPlayerColors.text.copy(
                             alpha = if (active) 1f else 0.36f
                         ),
                         style = if (active) activeParagraphStyle else inactiveParagraphStyle,
                         textAlign = TextAlign.Start,
                     )
                 }
+            }
+            if (!following) {
+                FollowPlaybackButton(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp),
+                    onClick = { following = true },
+                )
             }
         }
     }
@@ -1090,72 +1046,10 @@ internal fun PlayerCover(
     }
 }
 
-private data class QuickAction(
-    @param:DrawableRes val iconRes: Int,
-    val label: String,
-    val action: ReadAloudPlayerAction,
-)
-
-@Composable
-private fun PlayerQuickActions(
-    state: ReadAloudPlayerUiState,
-    onAction: (ReadAloudPlayerAction) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val actions = listOf(
-        QuickAction(R.drawable.ic_timer_black_24dp, state.timerLabel, ReadAloudPlayerAction.Timer),
-        QuickAction(R.drawable.ic_read_aloud_speed, state.speedLabel, ReadAloudPlayerAction.Speed),
-        QuickAction(R.drawable.ic_refresh_black_24dp, "刷新", ReadAloudPlayerAction.Refresh),
-        QuickAction(R.drawable.ic_read_aloud_original, "原文", ReadAloudPlayerAction.Original),
-        QuickAction(R.drawable.ic_more_horiz, "更多", ReadAloudPlayerAction.More),
-    )
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(58.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        actions.forEach { item ->
-            val interactionSource = remember(item.action) { MutableInteractionSource() }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                    ) { onAction(item.action) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                PlayerTranslucentSurface(
-                    modifier = Modifier.size(34.dp),
-                    shape = CircleShape,
-                    containerAlpha = 0.42f,
-                    elevation = 2.dp,
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(item.iconRes),
-                            contentDescription = item.label,
-                            tint = Color(NgTheme.colors.onSurface).copy(alpha = 0.78f),
-                            modifier = Modifier.size(if (item.iconRes == R.drawable.ic_more_horiz) 20.dp else 22.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = item.label,
-                    modifier = Modifier.padding(top = 5.dp),
-                    color = Color(NgTheme.colors.onSurface).copy(alpha = 0.74f),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
+/** The audio-book player keeps its existing geometry and theme-derived track. */
+internal enum class ListeningSliderStyle(val thumbRadius: Dp, val trackHeight: Dp) {
+    AUDIO(11.dp, 6.dp),
+    CLASSIC(7.dp, 4.dp),
 }
 
 @Composable
@@ -1167,14 +1061,22 @@ internal fun ReadAloudProgressSlider(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    style: ListeningSliderStyle = ListeningSliderStyle.AUDIO,
+    chapterIndex: Int? = null,
+    onValueChangeCancelled: () -> Unit = {},
 ) {
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
-    val primaryHct = Hct.fromInt(NgTheme.colors.primary)
-    val controlHue = primaryHct.hue
-    val controlChroma = max(primaryHct.chroma, 48.0)
-    val primary = Color(Hct.from(controlHue, controlChroma, 50.0).toInt())
-    val inactive = Color(Hct.from(controlHue, max(primaryHct.chroma, 40.0), 30.0).toInt())
+    val currentOnCancelled by rememberUpdatedState(onValueChangeCancelled)
+    val isAudio = style == ListeningSliderStyle.AUDIO
+    val seed = NgTheme.colors.primary
+    val (primary, inactive) = remember(seed, isAudio) {
+        if (isAudio) {
+            val hct = Hct.fromInt(seed)
+            Color(Hct.from(hct.hue, max(hct.chroma, 48.0), 50.0).toInt()) to
+                Color(Hct.from(hct.hue, max(hct.chroma, 40.0), 30.0).toInt())
+        } else ReadAloudPlayerColors.accent to ReadAloudPlayerColors.track
+    }
     val onSurface = Color(NgTheme.colors.onSurface)
     val safeMax = max.coerceAtLeast(1)
     val safeValue = value.coerceIn(0, safeMax)
@@ -1182,16 +1084,16 @@ internal fun ReadAloudProgressSlider(
     val bufferFraction = bufferedValue.coerceIn(safeValue, safeMax).toFloat() / safeMax
     Box(
         modifier = modifier
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = if (isAudio) 8.dp else 1.dp)
             .fillMaxWidth()
-            .height(48.dp)
-            .pointerInput(enabled, max) {
+            .height(PlayerControlSizes.progress)
+            .pointerInput(enabled, max, style, chapterIndex) {
                 if (!enabled || max <= 0) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var lastEmittedValue = Int.MIN_VALUE
                     fun valueAt(x: Float): Int {
-                        val radius = 11.dp.toPx()
+                        val radius = style.thumbRadius.toPx()
                         val width = (size.width - radius * 2f).coerceAtLeast(1f)
                         return (((x - radius) / width).coerceIn(0f, 1f) * max)
                             .roundToInt()
@@ -1203,24 +1105,27 @@ internal fun ReadAloudProgressSlider(
                         lastEmittedValue = nextValue
                         currentOnValueChange(nextValue)
                     }
-                    emitValue(down.position.x)
-                    var pressed: Boolean
-                    do {
-                        val event = awaitPointerEvent()
-                        event.changes.firstOrNull()?.let { change ->
-                            if (change.pressed) emitValue(change.position.x)
-                            change.consume()
-                        }
-                        pressed = event.changes.any { it.pressed }
-                    } while (pressed)
-                    currentOnFinished()
+                    var released = false
+                    try {
+                        emitValue(down.position.x)
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.firstOrNull()?.let { change ->
+                                if (change.pressed) emitValue(change.position.x)
+                                change.consume()
+                            }
+                            released = event.changes.none { it.pressed }
+                        } while (!released)
+                    } finally {
+                        if (released) currentOnFinished() else currentOnCancelled()
+                    }
                 }
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val thumbRadius = 11.dp.toPx()
+            val thumbRadius = style.thumbRadius.toPx()
             val innerRadius = 7.dp.toPx()
-            val trackHeight = 6.dp.toPx()
+            val trackHeight = style.trackHeight.toPx()
             val trackStart = thumbRadius
             val trackWidth = (size.width - thumbRadius * 2f).coerceAtLeast(0f)
             val top = (size.height - trackHeight) / 2f
@@ -1232,7 +1137,7 @@ internal fun ReadAloudProgressSlider(
                 cornerRadius = CornerRadius(radius),
             )
             drawRoundRect(
-                color = primary.copy(alpha = 0.42f),
+                color = if (isAudio) primary.copy(alpha = 0.42f) else ReadAloudPlayerColors.buffered,
                 topLeft = Offset(trackStart - radius, top),
                 size = Size(
                     (trackWidth * bufferFraction + trackHeight).coerceAtLeast(trackHeight),
@@ -1240,150 +1145,33 @@ internal fun ReadAloudProgressSlider(
                 ),
                 cornerRadius = CornerRadius(radius),
             )
-            drawRoundRect(
-                color = primary,
-                topLeft = Offset(trackStart - radius, top),
-                size = Size(
-                    (trackWidth * valueFraction + trackHeight).coerceAtLeast(trackHeight),
-                    trackHeight,
-                ),
-                cornerRadius = CornerRadius(radius),
+            val playedSize = Size(
+                (trackWidth * valueFraction + trackHeight).coerceAtLeast(trackHeight),
+                trackHeight,
             )
-            val thumbX = trackStart + trackWidth * valueFraction
-            drawCircle(onSurface, thumbRadius, Offset(thumbX, size.height / 2f))
-            drawCircle(primary, innerRadius, Offset(thumbX, size.height / 2f))
-            drawCircle(
-                color = primary.copy(alpha = 0.40f),
-                radius = thumbRadius,
-                center = Offset(thumbX, size.height / 2f),
-                style = Stroke(1.dp.toPx()),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerControlDock(
-    state: ReadAloudPlayerUiState,
-    onAction: (ReadAloudPlayerAction) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    PlayerTranslucentSurface(
-        modifier = modifier
-            .padding(horizontal = 8.dp)
-            .fillMaxWidth()
-            .height(48.dp),
-        shape = RoundedCornerShape(8.dp),
-        containerAlpha = 0.46f,
-        elevation = 5.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlayerDockSideAction(
-                iconRes = R.drawable.ic_read_aloud_mode_settings,
-                label = "模式",
-                onClick = { onAction(ReadAloudPlayerAction.Mode) },
-                modifier = Modifier.weight(1.18f),
-            )
-            PlayerDockIconAction(
-                iconRes = R.drawable.ic_skip_previous,
-                contentDescription = "上一章",
-                onClick = { onAction(ReadAloudPlayerAction.PreviousChapter) },
-                modifier = Modifier.weight(0.88f),
-            )
-            Box(
-                modifier = Modifier
-                    .weight(0.94f)
-                    .fillMaxHeight()
-                    .clickable {
-                        onAction(ReadAloudPlayerAction.TogglePlay)
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (state.isPreparing) {
-                    ListeningLoadingBars()
-                } else {
-                    Icon(
-                        painter = painterResource(
-                            if (state.isPlaying) R.drawable.ic_pause_24dp
-                            else R.drawable.ic_play_24dp
-                        ),
-                        contentDescription = if (state.isPlaying) "暂停" else "播放",
-                        tint = Color(NgTheme.colors.onSurface),
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+            val thumb = Offset(trackStart + trackWidth * valueFraction, size.height / 2f)
+            if (isAudio) {
+                drawRoundRect(primary, Offset(trackStart - radius, top), playedSize, CornerRadius(radius))
+                drawCircle(onSurface, thumbRadius, thumb)
+                drawCircle(primary, innerRadius, thumb)
+                drawCircle(primary.copy(alpha = .40f), thumbRadius, thumb, style = Stroke(1.dp.toPx()))
+            } else {
+                drawRoundRect(
+                    ReadAloudPlayerColors.progress, Offset(trackStart - radius, top), playedSize,
+                    CornerRadius(radius),
+                )
+                val glowRadius = thumbRadius + 10.dp.toPx()
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Color(0xB061D4FF), Color(0x0061D4FF)),
+                        center = thumb, radius = glowRadius,
+                    ),
+                    glowRadius, thumb,
+                )
+                drawCircle(primary.copy(alpha = .23f), thumbRadius + 3.dp.toPx(), thumb)
+                drawCircle(Color(0xFFE8F8FF), thumbRadius, thumb)
             }
-            PlayerDockIconAction(
-                iconRes = R.drawable.ic_skip_next,
-                contentDescription = "下一章",
-                onClick = { onAction(ReadAloudPlayerAction.NextChapter) },
-                modifier = Modifier.weight(0.88f),
-            )
-            PlayerDockSideAction(
-                iconRes = R.drawable.ic_toc,
-                label = "目录",
-                onClick = { onAction(ReadAloudPlayerAction.Catalog) },
-                modifier = Modifier.weight(1.18f),
-            )
         }
-    }
-}
-
-@Composable
-private fun PlayerDockSideAction(
-    @DrawableRes iconRes: Int,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier.offset(y = (-1).dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = label,
-                tint = Color(NgTheme.colors.onSurface).copy(alpha = 0.78f),
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                color = Color(NgTheme.colors.onSurface).copy(alpha = 0.74f),
-                style = NgContentTypography.smallSummary,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerDockIconAction(
-    @DrawableRes iconRes: Int,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = Color(NgTheme.colors.onSurface),
-            modifier = Modifier.size(24.dp),
-        )
     }
 }
 
@@ -1413,59 +1201,6 @@ internal fun ListeningLoadingBars(contentColor: Color = Color(NgTheme.colors.onS
                 size = Size(barWidth, height),
                 cornerRadius = CornerRadius(barWidth / 2f),
             )
-        }
-    }
-}
-
-@Composable
-private fun PlayerVoicePill(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .height(48.dp)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        PlayerTranslucentSurface(
-            modifier = Modifier
-                .height(32.dp),
-            shape = RoundedCornerShape(8.dp),
-            containerAlpha = 0.42f,
-            elevation = 3.dp,
-        ) {
-            Row(
-                modifier = Modifier
-                    .widthIn(min = 120.dp, max = 190.dp)
-                    .height(32.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Box(
-                    modifier = Modifier.size(16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_bottom_person_e),
-                        contentDescription = null,
-                        tint = Color(NgTheme.colors.onSurface).copy(alpha = 0.74f),
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = label,
-                    modifier = Modifier.widthIn(max = 150.dp),
-                    color = Color(NgTheme.colors.onSurface),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

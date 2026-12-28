@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -22,12 +23,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CleaningServices
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
@@ -49,11 +52,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,12 +77,15 @@ import io.legado.app.help.config.ListeningMotionConfig
 import io.legado.app.help.config.ListeningMotionColorMode
 import io.legado.app.help.config.ListeningMotionEffect
 import io.legado.app.help.config.ListeningMotionSettings
+import io.legado.app.help.config.ReadAloudPlayerBackground
 import io.legado.app.help.config.ReadAloudPlayerDisplayConfig
 import io.legado.app.help.config.ReadAloudPlayerDisplaySettings
+import io.legado.app.help.config.ReadAloudDialogueSettings
 import io.legado.app.help.tts.BookTtsAutomationConfig
 import io.legado.app.help.tts.ReadAloudAudioCacheBudget
 import io.legado.app.help.tts.ReadAloudCacheManager
 import io.legado.app.help.tts.ReadAloudVoices
+import io.legado.app.help.tts.VoiceUse
 import io.legado.app.ui.config.ReadAloudVoiceActions
 import io.legado.app.ui.config.VoiceSettingsState
 import io.legado.app.model.ReadAloud
@@ -85,12 +93,17 @@ import io.legado.app.model.ReadBook
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.design.components.compose.NgSwitchControl
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgFormNavigationRow
 import io.legado.app.ui.design.components.compose.NgFormSwitchSettingRow
+import io.legado.app.ui.design.components.compose.LocalNgListeningDrawerGlass
+import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
 import io.legado.app.ui.design.components.compose.NgLongDrawerHeader
+import io.legado.app.ui.design.components.compose.NgSegmentedChoiceRow
 import io.legado.app.ui.design.components.compose.NgSlider
 import io.legado.app.ui.design.components.compose.NgSliderVariant
 import io.legado.app.ui.design.components.compose.ngDrawerImageContentCardColor
 import io.legado.app.ui.design.components.compose.ngDrawerImageContentCardShadow
+import io.legado.app.ui.design.components.compose.ngSegmentedLabelsFit
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.postEvent
@@ -106,6 +119,7 @@ import kotlin.math.roundToInt
 internal data class ModeDrawerState(
     val multiRole: Boolean = AppConfig.readAloudMultiRole,
     val roleEngine: String? = null,
+    val singleVoice: String? = null,
     val automation: BookTtsAutomationConfig.Settings = BookTtsAutomationConfig.Settings()
 )
 
@@ -116,7 +130,6 @@ internal class ReadAloudModeDialog : ReadAloudComposeBottomSheet() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val actions = ReadAloudVoiceActions(requireActivity(), viewLifecycleOwner.lifecycleScope) {
-            (activity as? ReadAloudPlayerActivity)?.invalidateVoiceLabel()
             refreshState()
         }
         (view as ComposeView).setContent {
@@ -135,6 +148,13 @@ internal class ReadAloudModeDialog : ReadAloudComposeBottomSheet() {
                             onModeChange = { enabled ->
                                 (activity as? ReadAloudPlayerActivity)?.setMultiRoleEnabled(enabled)
                                 refreshState()
+                            },
+                            onChooseVoice = {
+                                if (state.multiRole) {
+                                    (activity as? ReadAloudPlayerActivity)?.openCharacterTtsBindings()
+                                } else {
+                                    workKey()?.let { actions.choose(it, VoiceUse.SINGLE) }
+                                }
                             },
                             onChooseRoleEngine = { workKey()?.let(actions::chooseRoleEngine) },
                             onStagedVoiceChange = ::setStagedVoice,
@@ -156,13 +176,24 @@ internal class ReadAloudModeDialog : ReadAloudComposeBottomSheet() {
     }
 
     private fun refreshState() {
-        val key = workKey() ?: return
-        state = state.copy(multiRole = AppConfig.readAloudMultiRole, automation = BookTtsAutomationConfig.get(key))
         refreshJob?.cancel()
-        if (!state.multiRole) return
+        val key = workKey() ?: return
+        val multi = AppConfig.readAloudMultiRole
+        state = ModeDrawerState(multiRole = multi, automation = BookTtsAutomationConfig.get(key))
         refreshJob = viewLifecycleOwner.lifecycleScope.launch {
-            val engine = withContext(IO) { VoiceSettingsState.load(key, multi = true).roleEngine }
-            if (workKey() == key) state = state.copy(roleEngine = engine)
+            val label = withContext(IO) {
+                if (multi) {
+                    VoiceSettingsState.load(key, multi = true).roleEngine
+                } else {
+                    ReadAloudVoices.prepare(key, multi = false)
+                    val engine = ReadAloudVoices.playback(key, multi = false).engine
+                    engine?.activeVoice()?.name?.takeIf { it.isNotBlank() } ?: engine?.name
+                }
+            }
+            if (workKey() != key || state.multiRole != multi) return@launch
+            state = if (multi) state.copy(roleEngine = label) else {
+                state.copy(singleVoice = label ?: getString(R.string.read_aloud_player_choose_voice))
+            }
         }
     }
 
@@ -194,13 +225,14 @@ internal fun ColumnScope.ModeMainContent(
     state: ModeDrawerState,
     onDismiss: () -> Unit,
     onModeChange: (Boolean) -> Unit,
+    onChooseVoice: () -> Unit,
     onChooseRoleEngine: () -> Unit,
     onStagedVoiceChange: (Boolean) -> Unit,
     onThoughtEffectChange: (Boolean) -> Unit,
     onStoryboard: () -> Unit,
 ) {
     NgLongDrawerHeader(
-        title = "朗读模式",
+        title = stringResource(R.string.read_aloud_player_voices),
         centerTitle = true,
         onNavigationClick = onDismiss,
     )
@@ -238,6 +270,12 @@ internal fun ColumnScope.ModeMainContent(
                         summary = state.roleEngine ?: "正在读取…",
                         onClick = onChooseRoleEngine
                     )
+                    ListeningDivider()
+                    ListeningActionRow(
+                        title = stringResource(R.string.read_aloud_player_role_voices),
+                        summary = stringResource(R.string.read_aloud_player_role_voices_summary),
+                        onClick = onChooseVoice,
+                    )
                 }
             }
             item {
@@ -267,12 +305,26 @@ internal fun ColumnScope.ModeMainContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(NgTheme.colors.surface).copy(alpha = 0.82f)),
+                        .background(listeningCardColor(0.82f)),
                 )
+            }
+        } else {
+            item {
+                ListeningSettingsGroup(title = null) {
+                    ListeningActionRow(
+                        title = stringResource(R.string.tts_voices),
+                        summary = state.singleVoice ?: "正在读取…",
+                        onClick = onChooseVoice,
+                    )
+                }
             }
         }
     }
 }
+
+@Composable
+private fun listeningCardColor(alpha: Float): Color =
+    if (LocalNgListeningDrawerGlass.current) ngDrawerContentCardColor() else Color(NgTheme.colors.surface).copy(alpha = alpha)
 
 @Composable
 private fun ModeChoiceCard(
@@ -292,7 +344,7 @@ private fun ModeChoiceCard(
                 if (selected) {
                     Color(NgTheme.colors.selectedContainer)
                 } else {
-                    Color(NgTheme.colors.surface).copy(alpha = 0.82f)
+                    listeningCardColor(0.82f)
                 }
             )
             .border(
@@ -344,11 +396,11 @@ private data class MoreDrawerState(
 
 private enum class MoreDrawerScreen {
     SETTINGS,
+    DIALOGUE,
     MOTION,
 }
 
 internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
-
     private var state by mutableStateOf<MoreDrawerState?>(null)
     private var motionState by mutableStateOf(ListeningMotionConfig.current())
     private var screen by mutableStateOf(MoreDrawerScreen.SETTINGS)
@@ -374,20 +426,28 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
         }
         motionState = ListeningMotionConfig.current()
         requestedPackageId = (savedInstanceState ?: arguments)?.getString(LISTENING_EFFECT_REQUEST)
-        screen = if (savedInstanceState?.getBoolean("motionScreen") ?: (requestedPackageId != null)) {
-            MoreDrawerScreen.MOTION
-        } else MoreDrawerScreen.SETTINGS
+        screen = when {
+            savedInstanceState?.getBoolean("motionScreen") ?: (requestedPackageId != null) -> MoreDrawerScreen.MOTION
+            savedInstanceState?.getBoolean("dialogueScreen") == true &&
+                (activity as? ReadAloudPlayerActivity)?.showingDialogue == true -> MoreDrawerScreen.DIALOGUE
+            else -> MoreDrawerScreen.SETTINGS
+        }
         (view as ComposeView).setContent {
             ListeningSheetTheme {
-                BackHandler(enabled = screen == MoreDrawerScreen.MOTION, onBack = ::closeMotionSettings)
+                val settingsListState = rememberLazyListState()
+                BackHandler(enabled = screen != MoreDrawerScreen.SETTINGS, onBack = ::closeSubpage)
                 when (screen) {
                     MoreDrawerScreen.SETTINGS -> state?.let { current ->
                         ReadAloudMoreSheetContent(
                             state = current,
+                            listState = settingsListState,
                             motionState = motionState,
+                            onOpenMotion = { screen = MoreDrawerScreen.MOTION },
+                            showingDialogue = (activity as? ReadAloudPlayerActivity)?.showingDialogue == true,
+                            onOpenDialogue = { screen = MoreDrawerScreen.DIALOGUE },
                             onToggle = ::toggle,
                             onWorkerCountChange = ::setWorkerCount,
-                            onOpenMotion = { screen = MoreDrawerScreen.MOTION },
+                            onSelectBackground = ::selectBackground,
                             onOpenEngine = {
                                 (activity as? ReadAloudPlayerActivity)?.openEngineConfig()
                                 dismissAllowingStateLoss()
@@ -406,10 +466,20 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
                         )
                     }
 
+                    MoreDrawerScreen.DIALOGUE -> state?.displaySettings?.dialogue?.let { settings ->
+                        DialogueSettingsSheet(
+                            settings = settings,
+                            onBack = ::closeSubpage,
+                            onPreview = ::previewDialogue,
+                            onCommit = ::commitDialogue,
+                            onPreviewHeight = { (activity as? ReadAloudPlayerActivity)?.previewDialogueHeight(it) },
+                        )
+                    }
+
                     MoreDrawerScreen.MOTION -> ReadAloudMotionSheetContent(
                         state = motionState,
-                        onBack = ::closeMotionSettings,
-                        onEnabledChange = ::setMotionEnabled,
+                        onBack = ::closeSubpage,
+                        onEnabledChange = null,
                         onEffectChange = ::setMotionEffect,
                         onFireStyleChange = ::setFireStyle,
                         onFluidTypeChange = ::setFluidType,
@@ -522,7 +592,7 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
             skipChapterTitle = context.getPrefBoolean(PreferKey.skipReadAloudChapterTitle, false),
             workerCount = AppConfig.readAloudWorkerCount.coerceIn(1, 5),
             engineName = engineName,
-            displaySettings = ReadAloudPlayerDisplayConfig.current(),
+            displaySettings = ReadAloudPlayerDisplayConfig.forReadAloud(),
             audioCacheLimitGiB = ReadAloudCacheManager.audioCacheLimitGiB,
         )
     }
@@ -566,6 +636,11 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
                 state = state?.copy(skipChapterTitle = enabled)
                 notifyRuntimeChanged()
             }
+            MoreToggle.LIQUID_DRAWER -> {
+                val display = state?.displaySettings ?: return
+                ReadAloudPlayerDisplayConfig.liquidDrawer = enabled
+                updateDisplaySettings(display.copy(liquidDrawer = enabled))
+            }
             MoreToggle.SHOW_PAGE_INDICATOR -> {
                 ReadAloudPlayerDisplayConfig.showPageIndicator = enabled
                 updateDisplaySettings(
@@ -584,7 +659,24 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
                 ReadAloudPlayerDisplayConfig.showSubtitle = enabled
                 updateDisplaySettings(state?.displaySettings?.copy(showSubtitle = enabled) ?: return)
             }
+            MoreToggle.SIMPLE_SUBTITLE -> {
+                ReadAloudPlayerDisplayConfig.simpleSubtitle = enabled
+                updateDisplaySettings(state?.displaySettings?.copy(simpleSubtitle = enabled) ?: return)
+            }
+            MoreToggle.AUTO_HIDE_CONTROLS -> {
+                ReadAloudPlayerDisplayConfig.autoHideControls = enabled
+                updateDisplaySettings(state?.displaySettings?.copy(autoHideControls = enabled) ?: return)
+            }
         }
+    }
+
+    private fun previewDialogue(settings: ReadAloudDialogueSettings) {
+        val current = state?.displaySettings ?: return
+        updateDisplaySettings(current.copy(dialogue = settings))
+    }
+
+    private fun commitDialogue() {
+        state?.displaySettings?.dialogue?.let(ReadAloudPlayerDisplayConfig::saveDialogue)
     }
 
     private fun updateDisplaySettings(settings: ReadAloudPlayerDisplaySettings) {
@@ -599,16 +691,21 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
         state = state?.copy(workerCount = normalized)
     }
 
-    private fun setMotionEnabled(enabled: Boolean) {
-        ListeningMotionConfig.enabled = enabled
-        motionState = motionState.copy(enabled = enabled)
+    private fun selectBackground(background: ReadAloudPlayerBackground) {
+        val display = state?.displaySettings ?: return
+        if (display.background(motionState.enabled) == background) return
+        ReadAloudPlayerDisplayConfig.selectBackground(background)
+        updateDisplaySettings(display.copy(softLight = ReadAloudPlayerDisplayConfig.softLight))
+        motionState = motionState.copy(enabled = background == ReadAloudPlayerBackground.MOTION)
         notifyMotionChanged()
     }
 
     private fun setMotionEffect(effect: ListeningMotionEffect) {
         ListeningMotionConfig.effect = effect
+        // 资源中心可从静态背景直接定位到动效包。只有用户明确选用后才启用动效。
+        if (!motionState.enabled) ReadAloudPlayerDisplayConfig.selectBackground(ReadAloudPlayerBackground.MOTION)
         val intensity = ListeningMotionConfig.intensityFor(effect)
-        motionState = motionState.copy(effect = effect, intensity = intensity)
+        motionState = motionState.copy(enabled = true, effect = effect, intensity = intensity)
         notifyMotionChanged()
     }
 
@@ -629,7 +726,7 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
         screen = MoreDrawerScreen.MOTION
     }
 
-    private fun closeMotionSettings() {
+    private fun closeSubpage() {
         requestedPackageId = null
         screen = MoreDrawerScreen.SETTINGS
     }
@@ -637,12 +734,17 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("motionScreen", screen == MoreDrawerScreen.MOTION)
+        outState.putBoolean("dialogueScreen", screen == MoreDrawerScreen.DIALOGUE)
         outState.putString(LISTENING_EFFECT_REQUEST, requestedPackageId)
     }
 
     private fun selectEffectPackage(id: String) {
         ListeningMotionConfig.selectPackage(id)
-        reloadMotionSettings()
+        val selected = ListeningMotionConfig.current()
+        if (selected.effect != ListeningMotionEffect.PACKAGE || selected.packageId != id) return
+        if (!selected.enabled) ReadAloudPlayerDisplayConfig.selectBackground(ReadAloudPlayerBackground.MOTION)
+        motionState = selected.copy(enabled = true)
+        notifyMotionChanged()
     }
 
     private fun reloadMotionSettings() {
@@ -693,6 +795,9 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
 }
 
 private enum class MoreToggle {
+    LIQUID_DRAWER,
+    AUTO_HIDE_CONTROLS,
+    SIMPLE_SUBTITLE,
     SHOW_PAGE_INDICATOR,
     SHOW_COVER,
     SHOW_BOOK_NAME,
@@ -706,12 +811,216 @@ private enum class MoreToggle {
 }
 
 @Composable
+private fun PlayerDisplayChoice(
+    title: String,
+    labels: List<String>,
+    selectedIndex: Int,
+    containerColor: Color,
+    onSelected: (Int) -> Unit,
+) {
+    Text(
+        text = title,
+        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 6.dp),
+        color = Color(NgTheme.colors.primary),
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+    )
+    PlayerSegments(labels, selectedIndex, containerColor, onSelected)
+}
+
+@Composable
+private fun PlayerSegments(
+    labels: List<String>,
+    selectedIndex: Int,
+    containerColor: Color,
+    onSelected: (Int) -> Unit,
+) {
+    val colors = NgTheme.colors
+    val dark = NgTheme.snapshot.isDark
+    NgSegmentedChoiceRow(
+        labels = labels,
+        selectedIndex = selectedIndex,
+        containerColor = containerColor,
+        contentColor = Color(colors.onSurface),
+        selectedContainerColor = Color(if (dark) colors.primary else colors.selectedContainer),
+        selectedContentColor = Color(if (dark) colors.onPrimary else colors.onSurface),
+        onSelected = onSelected,
+    )
+}
+
+@Composable
+internal fun PlayerBackgroundChoice(
+    display: ReadAloudPlayerDisplaySettings,
+    motion: ListeningMotionSettings,
+    containerColor: Color,
+    onSelected: (ReadAloudPlayerBackground) -> Unit,
+    onOpenMotion: () -> Unit,
+) {
+    PlayerDisplayChoice(
+        title = stringResource(R.string.read_aloud_player_background),
+        labels = listOf(
+            stringResource(R.string.read_aloud_player_soft_light),
+            stringResource(R.string.read_aloud_player_cover_fill),
+            stringResource(R.string.read_aloud_player_motion),
+        ),
+        selectedIndex = display.background(motion.enabled).ordinal,
+        containerColor = containerColor,
+        onSelected = { onSelected(ReadAloudPlayerBackground.entries[it]) },
+    )
+    if (!motion.enabled) return
+    val current = when (motion.effect) {
+        ListeningMotionEffect.FLAME -> stringResource(R.string.listening_motion_flame_summary, motion.fireStyle.label())
+        ListeningMotionEffect.FLUID -> stringResource(R.string.listening_motion_fluid_summary, motion.fluidType.label())
+        ListeningMotionEffect.PACKAGE -> motion.effectPackageSummary(includeType = false)
+    }
+    Spacer(Modifier.height(6.dp))
+    ListeningSettingsGroup(title = null, backgroundColor = containerColor, shape = RoundedCornerShape(12.dp)) {
+        NgFormNavigationRow(
+            title = stringResource(R.string.read_aloud_player_motion_settings),
+            value = "",
+            onClick = onOpenMotion,
+            arrowIcon = painterResource(R.drawable.ic_chevron_right_20),
+            modifier = Modifier.semantics { stateDescription = current },
+            valueContent = {
+                // 导入的包名可能很长，为操作标题留出空间。
+                Text(
+                    text = current,
+                    modifier = Modifier.widthIn(max = 160.dp),
+                    color = Color(NgTheme.colors.onSurfaceVariant),
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+internal fun PlayerDisplayChoiceRow(
+    title: String,
+    labels: List<String>,
+    selectedIndex: Int,
+    containerColor: Color,
+    onSelected: (Int) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)) {
+        // 默认与字幕样式同宽，较长的翻译或放大字体时给选项多留一些空间。
+        val fraction = if (ngSegmentedLabelsFit(labels, (constraints.maxWidth * .51f).roundToInt())) .51f else .65f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = title,
+                modifier = Modifier.weight(1f - fraction).padding(end = 6.dp),
+                color = Color(NgTheme.colors.onSurface),
+                fontSize = 14.sp,
+            )
+            Box(Modifier.weight(fraction).height(35.dp)) {
+                PlayerSegments(
+                    labels = labels,
+                    selectedIndex = selectedIndex,
+                    containerColor = containerColor,
+                    onSelected = onSelected,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerDisplaySettingsGroup(
+    display: ReadAloudPlayerDisplaySettings,
+    showingDialogue: Boolean,
+    backgroundColor: Color,
+    onToggle: (MoreToggle, Boolean) -> Unit,
+    onOpenDialogue: () -> Unit,
+) {
+    ListeningSettingsGroup(
+        title = stringResource(R.string.listening_display_settings),
+        backgroundColor = backgroundColor,
+    ) {
+        PlayerDisplayChoiceRow(
+            title = stringResource(R.string.ng_drawer_appearance),
+            labels = listOf(
+                stringResource(R.string.read_aloud_player_cover_tint),
+                stringResource(R.string.ng_visual_system_liquid_glass),
+            ),
+            selectedIndex = if (display.liquidDrawer) 1 else 0,
+            containerColor = backgroundColor,
+            onSelected = { onToggle(MoreToggle.LIQUID_DRAWER, it == 1) },
+        )
+        ListeningDivider()
+        NgFormSwitchSettingRow(
+            title = stringResource(R.string.read_aloud_player_auto_hide),
+            summary = stringResource(R.string.read_aloud_player_auto_hide_summary, PLAYER_AUTO_HIDE_SECONDS),
+            checked = display.autoHideControls,
+            onCheckedChange = { onToggle(MoreToggle.AUTO_HIDE_CONTROLS, it) },
+        )
+        ListeningDivider()
+        NgFormSwitchSettingRow(
+            title = stringResource(R.string.listening_display_page_indicator),
+            summary = stringResource(R.string.read_aloud_player_pages_summary),
+            checked = display.showPageIndicator,
+            onCheckedChange = { onToggle(MoreToggle.SHOW_PAGE_INDICATOR, it) },
+        )
+        ListeningDivider()
+        NgFormSwitchSettingRow(
+            title = stringResource(R.string.listening_display_cover),
+            checked = display.showCover,
+            onCheckedChange = { onToggle(MoreToggle.SHOW_COVER, it) },
+        )
+        ListeningDivider()
+        NgFormSwitchSettingRow(
+            title = stringResource(R.string.listening_display_book_name),
+            checked = display.showBookName,
+            onCheckedChange = { onToggle(MoreToggle.SHOW_BOOK_NAME, it) },
+        )
+        ListeningDivider()
+        NgFormSwitchSettingRow(
+            title = stringResource(R.string.listening_display_realtime_subtitle),
+            summary = stringResource(R.string.read_aloud_player_subtitle_summary),
+            checked = display.showSubtitle,
+            onCheckedChange = { onToggle(MoreToggle.SHOW_SUBTITLE, it) },
+        )
+        if (display.showSubtitle) {
+            ListeningDivider()
+            PlayerDisplayChoiceRow(
+                title = stringResource(R.string.read_aloud_player_subtitle_style),
+                labels = listOf(
+                    stringResource(R.string.read_aloud_player_subtitle_card),
+                    stringResource(R.string.read_aloud_player_subtitle_simple),
+                ),
+                selectedIndex = if (display.simpleSubtitle) 1 else 0,
+                containerColor = backgroundColor,
+                onSelected = { onToggle(MoreToggle.SIMPLE_SUBTITLE, it == 1) },
+            )
+        }
+        if (showingDialogue && display.dialogue != null) {
+            ListeningDivider()
+            NgFormNavigationRow(
+                title = stringResource(R.string.read_aloud_dialogue_settings),
+                value = stringResource(
+                    if (display.dialogue.separateSides) R.string.read_aloud_dialogue_sides
+                    else R.string.read_aloud_dialogue_left
+                ),
+                onClick = onOpenDialogue,
+                arrowIcon = painterResource(R.drawable.ic_chevron_right_20),
+            )
+        }
+    }
+}
+
+@Composable
 private fun ReadAloudMoreSheetContent(
     state: MoreDrawerState,
+    listState: LazyListState,
     motionState: ListeningMotionSettings,
+    onOpenMotion: () -> Unit,
+    showingDialogue: Boolean,
+    onOpenDialogue: () -> Unit,
     onToggle: (MoreToggle, Boolean) -> Unit,
     onWorkerCountChange: (Int) -> Unit,
-    onOpenMotion: () -> Unit,
+    onSelectBackground: (ReadAloudPlayerBackground) -> Unit,
     onOpenEngine: () -> Unit,
     onOpenSystemTts: () -> Unit,
     clearingCache: Boolean,
@@ -728,10 +1037,10 @@ private fun ReadAloudMoreSheetContent(
             .height(drawerHeight),
     ) {
         val groupBackgroundColor = ngDrawerImageContentCardColor(
-            Color(NgTheme.colors.surface).copy(alpha = 0.84f)
+            listeningCardColor(0.84f)
         )
         val actionBackgroundColor = ngDrawerImageContentCardColor(
-            Color(NgTheme.colors.surface).copy(alpha = 0.82f)
+            listeningCardColor(0.82f)
         )
         Column(
             modifier = Modifier
@@ -741,45 +1050,29 @@ private fun ReadAloudMoreSheetContent(
         ) {
             NgLongDrawerHeader(title = "朗读设置", centerTitle = true)
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item {
-                    ListeningSettingsGroup(
-                        title = stringResource(R.string.listening_display_settings),
+                item(key = "playback-background") {
+                    PlayerBackgroundChoice(
+                        display = state.displaySettings,
+                        motion = motionState,
+                        containerColor = groupBackgroundColor,
+                        onSelected = onSelectBackground,
+                        onOpenMotion = onOpenMotion,
+                    )
+                }
+                item(key = "display-settings") {
+                    PlayerDisplaySettingsGroup(
+                        display = state.displaySettings,
+                        showingDialogue = showingDialogue,
                         backgroundColor = groupBackgroundColor,
-                    ) {
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.listening_display_page_indicator),
-                            summary = stringResource(
-                                R.string.listening_display_page_indicator_summary
-                            ),
-                            checked = state.displaySettings.showPageIndicator,
-                            onCheckedChange = {
-                                onToggle(MoreToggle.SHOW_PAGE_INDICATOR, it)
-                            },
-                        )
-                        ListeningDivider()
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.listening_display_cover),
-                            checked = state.displaySettings.showCover,
-                            onCheckedChange = { onToggle(MoreToggle.SHOW_COVER, it) },
-                        )
-                        ListeningDivider()
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.listening_display_book_name),
-                            checked = state.displaySettings.showBookName,
-                            onCheckedChange = { onToggle(MoreToggle.SHOW_BOOK_NAME, it) },
-                        )
-                        ListeningDivider()
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.listening_display_realtime_subtitle),
-                            checked = state.displaySettings.showSubtitle,
-                            onCheckedChange = { onToggle(MoreToggle.SHOW_SUBTITLE, it) },
-                        )
-                    }
+                        onToggle = onToggle,
+                        onOpenDialogue = onOpenDialogue,
+                    )
                 }
                 item {
                     ListeningSettingsGroup(
@@ -861,39 +1154,6 @@ private fun ReadAloudMoreSheetContent(
                             onClick = onOpenSystemTts,
                         )
                     }
-                }
-                item {
-                    ListeningActionRow(
-                        title = stringResource(R.string.listening_motion_entry),
-                        summary = if (!motionState.enabled) {
-                            stringResource(R.string.close)
-                        } else {
-                            when (motionState.effect) {
-                                ListeningMotionEffect.FLAME -> {
-                                    stringResource(
-                                        R.string.listening_motion_flame_summary,
-                                        motionState.fireStyle.label(),
-                                    )
-                                }
-
-                                ListeningMotionEffect.FLUID -> {
-                                    stringResource(
-                                        R.string.listening_motion_fluid_summary,
-                                        motionState.fluidType.label(),
-                                    )
-                                }
-
-                                ListeningMotionEffect.PACKAGE -> motionState.effectPackageSummary()
-                            }
-                        },
-                        leadingIcon = Icons.Rounded.AutoAwesome,
-                        onClick = onOpenMotion,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .ngDrawerImageContentCardShadow(RoundedCornerShape(16.dp))
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(actionBackgroundColor),
-                    )
                 }
                 item {
                     ListeningActionRow(
@@ -987,7 +1247,8 @@ private fun WorkerCountRow(
 @Composable
 internal fun ListeningSettingsGroup(
     title: String?,
-    backgroundColor: Color = Color(NgTheme.colors.surface).copy(alpha = 0.84f),
+    backgroundColor: Color = listeningCardColor(0.84f),
+    shape: RoundedCornerShape = RoundedCornerShape(16.dp),
     content: @Composable () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1004,13 +1265,13 @@ internal fun ListeningSettingsGroup(
             modifier = Modifier
                 .fillMaxWidth()
                 .ngDrawerImageContentCardShadow(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = shape,
                     fallback = BorderStroke(
                         0.6.dp,
                         Color(NgTheme.colors.outlineVariant).copy(alpha = 0.22f),
                     ),
                 )
-                .clip(RoundedCornerShape(16.dp))
+                .clip(shape)
                 .background(backgroundColor),
         ) {
             content()

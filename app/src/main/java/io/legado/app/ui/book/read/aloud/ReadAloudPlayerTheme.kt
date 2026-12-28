@@ -1,6 +1,7 @@
 package io.legado.app.ui.book.read.aloud
 
 import android.content.Context
+import androidx.compose.ui.graphics.toArgb
 import io.legado.app.data.entities.Book
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ListeningMotionEffect
@@ -9,6 +10,7 @@ import io.legado.app.help.config.NgListeningEffectLibraryStore
 import io.legado.app.help.config.NgManagedTheme
 import io.legado.app.help.config.ThemeConfig
 import io.legado.app.ui.book.listen.ListeningCoverTheme
+import io.legado.app.ui.design.components.compose.NgListeningDrawerGlass
 import io.legado.app.ui.design.theme.NgThemeSnapshot
 
 /** 在书籍封面与已选动效包之间选择播放器取色源。 */
@@ -61,6 +63,18 @@ internal object ReadAloudPlayerTheme {
                 ListeningCoverTheme.fallback(context)
             }
         }
+    }
+
+    /** 取柔光色板的主色，动效包和播放器按钮都不会覆盖书封色。 */
+    fun controlDrawerSnapshot(
+        context: Context,
+        palette: SoftLightPalette,
+        liquid: Boolean,
+        app: NgThemeSnapshot,
+    ): NgThemeSnapshot {
+        val accent = palette.primary.toArgb()
+        if (liquid) return NgListeningDrawerGlass.snapshot(app, accent)
+        return ListeningCoverTheme.drawerSnapshot(ListeningCoverTheme.seedSnapshot(context, accent))
     }
 
     fun initialDrawerSnapshot(
