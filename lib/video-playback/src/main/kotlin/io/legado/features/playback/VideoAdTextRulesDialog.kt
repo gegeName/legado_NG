@@ -634,13 +634,13 @@ private fun RuleFieldGuide(onBack: () -> Unit) {
             OutlinedButton(onBack, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("返回规则") }
         },
     ) {
-        RuleSupportingText("最简单的办法：返回后点「规则列表」直接新增规则，不用管文件格式。下面说明的是导出模板里的各项；手动改文件时，保留原有字段，只改你看得懂的示例内容。")
+        RuleSupportingText("最简单的办法：返回后点「规则列表」直接新增规则，不用管文件格式。手动编辑时保留必填字段；需要固定广告时长时，可以按下方说明添加可选字段。")
         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("先记住这三点", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 RuleSupportingText("•「terms」填广告画面里能看到的字，不是视频标题或你猜的内容。")
                 RuleSupportingText("•「ANY」表示看到任意一个词就算命中；新手先用它最容易理解。")
-                RuleSupportingText("• 命中只表示“可能是广告”，不等于广告结束；播放器还要继续找结束位置。")
+                RuleSupportingText("• 未填写固定时长时，文字命中只表示“可能是广告”，播放器还会继续定位广告结束位置。")
             }
         }
         RuleFieldSection(
@@ -665,9 +665,9 @@ private fun RuleFieldGuide(onBack: () -> Unit) {
         )
         RuleFieldSection(
             "命中后如何跳过",
-            "规则命中" to "规则只告诉播放器“这段画面像广告”，不表示广告已经结束。",
-            "片头切点" to "如果视频提供了可靠的广告结束位置，播放器可以直接跳过去。",
-            "没有切点" to "播放器会继续检查广告在哪里结束；开启快速复用后，之后遇到相似广告时可能更快定位。",
+            "adDurationSeconds" to "广告时长（秒，可选）。模板默认省略；需要时在对应规则里添加，与 minConsecutiveFrames 同级，不要放进 match。例如：\"minConsecutiveFrames\": 1, \"adDurationSeconds\": 30。填写 1–1800 的整数，不加引号。",
+            "填写时长" to "规则命中且允许跳过时，跳到规则起点加上所填时长的位置，不再检测广告结束。填 30 表示从规则起点算 30 秒，不是从当前进度再跳 30 秒。",
+            "省略时长" to "继续自动定位广告结束位置。有可靠的片头切点时可直接使用；没有时继续检测，开启快速复用后可能更快定位。",
         )
         RuleSupportingText("应用内编辑不会改动原文件，可用「导出当前规则」备份。「测试规则」只检查文字匹配，不会触发广告跳过。")
     }
