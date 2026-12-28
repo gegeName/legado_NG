@@ -59,9 +59,10 @@ interface ImageStream : AutoCloseable {
 data class MediaTrack(val url: String, val language: String)
 data class VideoThumbnail(val url: String, val startMs: Long, val endMs: Long,
     val x: Int = 0, val y: Int = 0, val width: Int = 0, val height: Int = 0)
+data class VideoAdSkip(val type: String = "", val start: Long = -1, val end: Long? = null)
 data class VideoResource(val url: String, val title: String, val headers: Map<String, String> = emptyMap(), val subtitles: List<MediaTrack> = emptyList(), val audio: List<MediaTrack> = emptyList(), val preferred: Boolean = false,
     val lineId: String = "default", val lineTitle: String = "默认线路", val expiresAt: Long? = null,
-    val thumbnails: List<VideoThumbnail>? = null)
+    val thumbnails: List<VideoThumbnail>? = null, val skips: List<VideoAdSkip>? = null)
 sealed interface ContentResult {
     data class Images(val images: List<ImageReference>) : ContentResult
     data class Videos(val videos: List<VideoResource>) : ContentResult

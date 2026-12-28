@@ -206,9 +206,28 @@ internal fun NgTvBoxManagerScreen(context: Context, onBack: () -> Unit) {
                             NgSwitchControl(
                                 checked = source.enabled,
                                 onCheckedChange = { enabled ->
-                                    perform {
-                                        TvBoxFeatures.enable(source.key, enabled)
-                                        "${source.name} 已${if (enabled) "启用" else "停用"}"
+                                    if (!busy && source.enabled != enabled) {
+                                        val previous = source.enabled
+                                        sources = sources.map { if (it.key == source.key) it.copy(enabled = enabled) else it }
+                                        scope.launch {
+                                            busy = true
+                                            status = "正在${if (enabled) "启用" else "停用"} ${source.name}…"
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    TvBoxFeatures.enable(source.key, enabled)
+                                                    NgExtensionSourceBridge.syncSource(source.copy(enabled = enabled), applyEnabled = true)
+                                                }
+                                                status = "${source.name} 已${if (enabled) "启用" else "停用"}"
+                                            } catch (e: CancellationException) {
+                                                sources = sources.map { if (it.key == source.key) it.copy(enabled = previous) else it }
+                                                throw e
+                                            } catch (e: Exception) {
+                                                sources = sources.map { if (it.key == source.key) it.copy(enabled = previous) else it }
+                                                status = e.message.orEmpty()
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
                                     }
                                 },
                                 enabled = !busy,

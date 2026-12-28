@@ -34,6 +34,7 @@ import io.legado.features.adskip.AdSkipCache
 import io.legado.features.adskip.AdSegment
 import io.legado.features.adskip.AdSkipTimeline
 import io.legado.features.adskip.ContentAdDetector
+import io.legado.features.adskip.SourceAdSkipNormalizer
 import io.legado.features.adskip.CopyAdLocator
 import io.legado.features.adskip.HlsAdBreaks
 import io.legado.features.adskip.HlsOpeningSplice
@@ -254,6 +255,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     private val hlsAdResults = IdentityHashMap<HlsMediaPlaylist, HlsAdBreaks>()
     private var hlsAdJob: Job? = null
     private var detectedAds = HlsAdBreaks()
+    private var sourceSkipSegments = emptyList<AdSegment>()
     private var confirmedHlsOpening: HlsOpeningSplice? = null
     private var observedHlsOpening: HlsOpeningSplice? = null
     private var lastSkippedHlsOpeningKey: String? = null
@@ -544,6 +546,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         onVideoSizeChanged(state.value.rotation)
         mutableState.update { it.copy(preparing = false, resolvingEpisode = false, prepared = true, playing = playWhenReady, ended = false,
             showLoading = false, duration = manager.duration.coerceAtLeast(0), error = null) }
+        updateSourceAdSkips()
         loadCachedAdSegments()
     }
 
@@ -837,6 +840,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         hlsAdSession = null
         hlsAdResults.clear()
         detectedAds = HlsAdBreaks()
+        sourceSkipSegments = emptyList()
         confirmedHlsOpening = null
         observedHlsOpening = null
         skippedSuspicions.clear()
@@ -848,9 +852,28 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
 
     private fun rebuildAdTimeline() {
         val automatic = if (state.value.detectAds) {
-            detectedAds.confirmed + frameAds + previewMatches + playbackMatches + cachedAdSegments
+            detectedAds.confirmed + sourceSkipSegments + frameAds + previewMatches + playbackMatches + cachedAdSegments
         } else emptyList()
         adTimeline.replace(manualAds + automatic)
+    }
+
+    /**
+     * Source-provided skip ranges are optional metadata. They are only accepted for the
+     * currently resolved request and are bounded by the real player duration before they
+     * enter the normal evidence/seek path. Legacy playback and sources without skips stay
+     * unchanged.
+     */
+    private fun updateSourceAdSkips() {
+        val request = NgVideoBridge.currentRequest()
+        val address = url
+        val normalized = if (request != null && address != null && request.url == address) {
+            SourceAdSkipNormalizer.normalize(request.skips.orEmpty(), manager.duration)
+        } else emptyList()
+        if (normalized == sourceSkipSegments) return
+        sourceSkipSegments = normalized
+        if (normalized.isNotEmpty()) adPerformance?.detected("source-skips", normalized.size)
+        rebuildAdTimeline()
+        setSuspectedAd(null)
     }
 
     private fun observeAdDiagnostics(diagnostics: VideoAdDiagnostics) {
@@ -886,6 +909,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
         }
         hlsAdPlaylist = snapshot
         clearPlaybackSamples()
+        updateSourceAdSkips()
         rebuildAdTimeline()
         val cached = snapshot?.let(hlsAdResults::get)
         updateHlsAds(cached ?: HlsAdBreaks())
@@ -1812,6 +1836,7 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
     }
     private fun liveAdEvidence(): List<AdJumpEvidence> = buildList {
         detectedAds.confirmed.forEach { add(AdJumpEvidence(it, AdJumpSource.HLS)) }
+        sourceSkipSegments.forEach { add(AdJumpEvidence(it, AdJumpSource.SOURCE_SKIP)) }
         if (!contentSkipUndone) {
             observedHlsOpening?.segment?.let {
                 add(AdJumpEvidence(it, if (copyRuleConfirmed) AdJumpSource.LOCAL_RULE_HLS else AdJumpSource.HLS_COPY))
@@ -1947,6 +1972,14 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlaybackListener {
             copySuspicions.any { position in it.startMs until it.endMs }) {
             adPerformance?.detected("shared-auto", 1)
             skipAd(opening, position, remember = true, signature = copySignatureKeys, reused = true)
+            return true
+        }
+        val sourceSkip = sourceSkipSegments.firstOrNull {
+            position in it.startMs until it.endMs && it.endMs <= manager.duration &&
+                !adTimeline.isConsumed(it)
+        }
+        if (sourceSkip != null) {
+            skipAd(sourceSkip, position, source = AdJumpSource.SOURCE_SKIP)
             return true
         }
         val segment = adTimeline.peekSegmentAt(position)?.takeIf(::allowsCopyJump) ?: return false

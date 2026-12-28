@@ -29,31 +29,35 @@ object NgExtensionSourceBridge {
         dao.all.filter { old ->
             runCatching { key(old)?.provider }.getOrNull() in providers && old.bookSourceUrl !in origins
         }.map { it.bookSourceUrl }.distinct().forEach(SourceHelp::deleteBookSource)
-        sources.forEach { descriptor ->
-            val origin = PluginUris.source(descriptor.key)
-            val old = dao.getBookSource(origin)
-            val source = old ?: BookSource(bookSourceUrl = origin).apply {
-                bookSourceGroup = descriptor.key.provider
-                enabled = descriptor.enabled
-                enabledExplore = true
-                bookSourceComment = "[legado-features:${descriptor.key.provider}:1]"
-            }
-            if (applyEnabled || !descriptor.enabled || source.bookSourceComment.orEmpty().contains("[feature-unavailable]")) {
-                source.enabled = descriptor.enabled
-                source.enabledExplore = descriptor.enabled
-                source.bookSourceComment = source.bookSourceComment.orEmpty().replace("\n[feature-unavailable]", "")
-            }
-            source.bookSourceName = "${descriptor.name} (${descriptor.language})"
-            source.bookSourceType = if (descriptor.key.contentKind == ContentKind.VIDEO) BookSourceType.video else BookSourceType.image
-            source.searchUrl = "feature:search"
-            source.exploreUrl = GSON.toJson(buildList {
-                add(mapOf("title" to "热门", "url" to "feature:popular"))
-                if (descriptor.supportsLatest) add(mapOf("title" to "最新", "url" to "feature:latest"))
-                add(mapOf("title" to "筛选", "url" to "feature:filter"))
-            })
-            dao.insert(source)
-        }
+        sources.forEach { syncSource(it, applyEnabled) }
     }
+
+    fun syncSource(descriptor: SourceDescriptor, applyEnabled: Boolean = false) {
+        val dao = appDb.bookSourceDao
+        val origin = PluginUris.source(descriptor.key)
+        val old = dao.getBookSource(origin)
+        val source = old ?: BookSource(bookSourceUrl = origin).apply {
+            bookSourceGroup = descriptor.key.provider
+            enabled = descriptor.enabled
+            enabledExplore = true
+            bookSourceComment = "[legado-features:${descriptor.key.provider}:1]"
+        }
+        if (applyEnabled || !descriptor.enabled || source.bookSourceComment.orEmpty().contains("[feature-unavailable]")) {
+            source.enabled = descriptor.enabled
+            source.enabledExplore = descriptor.enabled
+            source.bookSourceComment = source.bookSourceComment.orEmpty().replace("\n[feature-unavailable]", "")
+        }
+        source.bookSourceName = "${descriptor.name} (${descriptor.language})"
+        source.bookSourceType = if (descriptor.key.contentKind == ContentKind.VIDEO) BookSourceType.video else BookSourceType.image
+        source.searchUrl = "feature:search"
+        source.exploreUrl = GSON.toJson(buildList {
+            add(mapOf("title" to "热门", "url" to "feature:popular"))
+            if (descriptor.supportsLatest) add(mapOf("title" to "最新", "url" to "feature:latest"))
+            add(mapOf("title" to "筛选", "url" to "feature:filter"))
+        })
+        dao.insert(source)
+    }
+
     private fun CatalogItem.search(key: SourceKey, source: BookSource): SearchBook = SearchBook(
         bookUrl = PluginUris.book(key, id), tocUrl = PluginUris.book(key, id), origin = source.bookSourceUrl,
         originName = source.bookSourceName, name = title, author = author.orEmpty(), coverUrl = cover, intro = description, kind = genre,

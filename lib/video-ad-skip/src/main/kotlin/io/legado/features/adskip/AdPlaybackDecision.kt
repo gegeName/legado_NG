@@ -2,7 +2,7 @@ package io.legado.features.adskip
 
 enum class AdJumpSource(val label: String) {
     LEGACY("原有检测或手动跳过"), MANUAL("手动标记"), HLS("片单标记"),
-    HLS_COPY("广告文案与片单切点"), LOCAL_RULE_HLS("本地规则与片单切点"),
+    SOURCE_SKIP("源接口广告区间"), HLS_COPY("广告文案与片单切点"), LOCAL_RULE_HLS("本地规则与片单切点"),
     LOCAL_RULE_REUSE("本地规则已学习终点"),
     HLS_REUSE("已验证的片头片单"), AUDIO("完整声音模板"), AUDIO_REUSE("片头声音短验证"),
     SAME_VIDEO("同一视频缓存"), COPY_VERIFIED("广告画面与片尾核验"), COPY_REUSE("已验证广告时长复用"), COUNTDOWN("画面倒计时"),
@@ -71,6 +71,7 @@ object AdPlaybackDecision {
         AdJumpSource.HLS_COPY, AdJumpSource.LOCAL_RULE_HLS -> 6
         AdJumpSource.LOCAL_RULE_AUDIO, AdJumpSource.COPY_VERIFIED, AdJumpSource.LOCAL_RULE -> 7
         AdJumpSource.HLS, AdJumpSource.AUDIO -> 8
+        AdJumpSource.SOURCE_SKIP -> 9
         AdJumpSource.LEGACY -> 9
         AdJumpSource.COUNTDOWN -> 10
     }
