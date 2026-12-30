@@ -77,6 +77,14 @@ class PageView(context: Context) : FrameLayout(context) {
 
     private var layoutPageLabel: Pair<Int, Int>? = null
 
+    /** The background alone is already available without copying the whole reader window. */
+    internal val hasPageContent: Boolean
+        get() = if (contentViewport.visibility == VISIBLE) {
+            textPage.lineSize > 0 && !textPage.isMsgPage
+        } else {
+            layoutPageLabel != null
+        }
+
     internal fun setLayoutPageLabel(index: Int, count: Int) {
         layoutPageLabel = if (count > 0) index to count else null
         if (count > 0) {
@@ -405,6 +413,20 @@ class PageView(context: Context) : FrameLayout(context) {
         drawable.setBounds(0, 0, root.width, root.height)
         drawable.draw(canvas)
         canvas.restoreToCount(saved)
+    }
+
+    /** Ink animations leave the reading background stationary, including image presets. */
+    internal fun drawPageInk(canvas: Canvas) {
+        val content = contentViewport
+        if (content.isVisible && content.width > 0 && content.height > 0) {
+            val save = canvas.save()
+            content.getDrawingRect(externalDrawBounds)
+            offsetDescendantRectToMyCoords(content, externalDrawBounds)
+            canvas.translate(externalDrawBounds.left.toFloat(), externalDrawBounds.top.toFloat())
+            content.draw(canvas)
+            canvas.restoreToCount(save)
+        }
+        drawInformation(canvas, hideHeader = false, hideFooter = false)
     }
 
     internal fun drawInformation(canvas: Canvas, hideHeader: Boolean, hideFooter: Boolean) {

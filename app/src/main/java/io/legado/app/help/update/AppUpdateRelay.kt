@@ -15,7 +15,7 @@ internal object AppUpdateRelay {
     private const val RELEASE_API_PATH = "/repos/$RELEASE_OWNER/$RELEASE_REPOSITORY/releases"
 
     fun releaseApiUrl(beta: Boolean): String =
-        "https://api.github.com$RELEASE_API_PATH/${if (beta) "tags/beta" else "latest"}"
+        "https://api.github.com$RELEASE_API_PATH${if (beta) "" else "/latest"}"
 
     fun apiCandidates(gitHubUrl: String): List<String> {
         require(isAllowedGitHubApiUrl(gitHubUrl)) { "不支持的 GitHub 更新接口" }
@@ -46,8 +46,7 @@ internal object AppUpdateRelay {
         val uri = url.toUriOrNull() ?: return false
         if (uri.scheme != "https" || uri.host != "api.github.com" || uri.port != -1) return false
         if (uri.rawQuery != null || uri.rawFragment != null || uri.userInfo != null) return false
-        return uri.path == "$RELEASE_API_PATH/latest" ||
-            uri.path == "$RELEASE_API_PATH/tags/beta"
+        return uri.rawPath == "$RELEASE_API_PATH/latest" || uri.rawPath == RELEASE_API_PATH
     }
 
     private fun String.toUriOrNull(): URI? = runCatching { URI(this) }.getOrNull()

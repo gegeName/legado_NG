@@ -436,6 +436,16 @@ Reading NG 不限定只能使用 Material Symbols Rounded。图标可以来自�
 
 **弹窗共用标题**　普通删除、未保存退出、单行输入、点选生效的单选、普通多选和带专用操作的编辑窗复用 [NgActionDialogTitle](../app/src/main/java/io/legado/app/ui/design/components/compose/NgActionDialog.kt)。标题居中，字号 18sp、行高 24sp、字重 400。普通确认、单行输入与单选的长标题可换行。自定义 Hosts、手动添加模型、导入书单与编辑章节标题沿用单行省略。保持各自窗口、正文和操作区，其他弹窗继续按对应变体处理。
 
+**居中弹窗展开与收起**　参照[试读退出的分组多选](../app/src/main/java/io/legado/app/ui/book/group/TrialShelfDialog.kt)。说明、字段或选项显隐会改变面板高度时，按目标状态一次排版，短内容自然收口，长列表在面板内滚动。阅读页和漫画使用 `showReadComposeDialog(stableCenter = true)`，有声书和压缩包选书使用 `NgActionDialogWindow(stableCenter = true)`。窗口提供稳定的可用高度，实际面板在同一次布局中测量并居中。保留原有边距、配色与外点取消语义。
+
+**异步列表与键盘**　订阅源导入、订阅分组、服务器配置等 Fragment 弹窗配套使用 `setNgStablePanelContent` 和 `applyNgStablePanelWindow`。空态、加载态、列表相互切换时，内容按实际需要改变高度，窗口不跟随移动。新建规则能直接生成初值时首帧就显示字段，编辑已有数据仍在后台查询。键盘及系统栏的避让由窗口和面板统一处理，横屏可用高度不足 220dp 时紧凑编辑窗优先缩小留白，保留输入区和操作按钮。实测时要看到键盘确实占用屏幕空间，并检查收起后恢复原位。
+
+不要让 `WRAP_CONTENT` 窗口跟随 `animateContentSize`、默认的 `AnimatedVisibility`、纵向展开收起或带尺寸变换的 `AnimatedContent` 逐帧变高。公共展开行也要先查内部动画。列表记住首屏高度不能解决外层窗口反复测量。普通页面、稳定抽屉内的动画以及不改变布局尺寸的淡入淡出按各自语义保留。
+
+[选择列表](../app/src/main/java/io/legado/app/ui/design/components/compose/NgChoiceDialogList.kt)和紧凑编辑窗共用 `Modifier.ngStableDialogViewport`。列表首次测量为换行留出一行余量，编辑窗测量完整字段。加载或错误提示占用选项区时传 `itemsReady = false`，只记录真实条目的页高。条目和页高使用同一份加载状态。测量时只读取本轮 `layoutInfo` 快照，以免空列表反复触发测量。两者都在当次布局内确定高度，父窗口重复测量也必须读取最新边界。不要在组合时将估算值传给 `heightIn` 再通过尺寸回调修正。滚动与键盘临时挤压不覆盖首屏记录。
+
+搜索范围保留固定行数策略，外层使用 `NgActionDialogWindow(stableCenter = true)`。根据键盘动画起点和终点的可用高度分别确定完整行数，过渡时按键盘位移调整列表高度。不要在动画每一帧取整行数，否则跨过一行时标题会反向移动。
+
 **普通删除与退出**　沿用阅读页的玻璃外框和等宽按钮。常规屏幕两侧留 20dp，分屏沿用面板边距。外圆角 24dp，上方与左右内边距 20dp，底部 16dp。正文 15/21sp、400，与标题间隔 16dp。操作区距正文 18dp，按钮间隔 8dp，`NgFormActionButton` 使用 OUTLINE 和 PRIMARY，14sp 常规字重。保留名称、数量和重要后果，短句直接写全，不拼接换行、空行或单独一行的数量。长名称自然折行，超长内容可滚动，操作区保留。
 
 普通 Compose 页面用 `NgConfirmationDialog`，未保存退出用 `NgDiscardChangesDialog`。已有窗口用 `NgConfirmationContent`，避免再开一层窗口。命令式入口用 `showNgConfirmationDialog`，阅读页用 `showReadActionConfirmation` 保留阅读主题和遮罩。确认回调和关闭顺序由原入口决定，分别验证点取消、返回键、遮罩、确认。需要勾选、选择删除方式、预览或另有保存操作的窗口单独核对，保留原有操作与风险说明。
@@ -852,12 +862,17 @@ EPUB 排版沿用 `ReadDrawerStyle.themeSnapshot()` 与 `NgGlassSurface + readFl
 - 用宿主收到的实际约束限制面板高度。系统栏、刘海和输入法只避让一次。短内容自然包裹，超高时标题与常驻操作留在可视区，正文可滚到末项。关闭手势的起点和阈值取实际面板，空白处点击只关闭当前层。
 - 交付前同时核对长屏和短屏，录下展开和收起过程。具体检查见[同类界面对照检查](NG_COMPONENT_ACCEPTANCE_CHECKLIST.md#同类界面对照检查)。
 
-阅读样式“调整”一排的字重、字体、缩进、简繁、边距和信息均先关闭样式抽屉，待其保存与
-菜单计数清理后再打开对应的居中弹窗。Fragment 弹窗挂到 Activity 的 FragmentManager；
-字重、缩进和简繁使用现有独立 ComponentDialog。正文字体独立处理选择结果，不能依赖已
-关闭抽屉的回调。弹窗保持自动翻页暂停，同时显示原生页眉页脚作为调整预览；关闭后保存
-修改并重新展开“调整”页，显示最新配置。内部字体目录选择器返回时只回到字体弹窗。
-Activity 退出、状态已保存或当前书籍改变时不重新展开，避免弹窗被错误恢复。
+阅读设置根页、翻页、标题排版、阅读背景和阅读字体共用 `ReadDrawerStyle.SETTINGS_MAX_HEIGHT_FRACTION`，
+高度上限为配置屏高的 85%。阅读背景网格按该高度展示。其余四类随内容收高，超过上限时在抽屉内滚动。
+窗口安全区和键盘进一步压缩可用空间时，仍以宿主实际可用高度为准。
+
+阅读样式里的字重、字体、缩进、简繁、边距和信息先关闭样式抽屉，待保存与菜单计数清理后
+再打开对应的设置。正文和标题字体用阅读子抽屉，以来源页实测高度为下限，随列表内容增高，
+达到上述上限后只滚动列表。自定义字体和删除页点放大镜展开搜索，收起时清空筛选。
+内部字体目录选择器返回时只回到字体抽屉。其余设置沿用居中弹窗，字重、缩进和简繁使用独立
+ComponentDialog。由样式页打开的 Fragment 挂到 Activity 的 FragmentManager，字体选择独立
+处理结果。预览时暂停自动翻页并显示原生页眉页脚，关闭后保存修改并回到来源页。Activity
+退出、状态已保存或当前书籍改变时不重新展开。
 
 尚需保留 XML／View 内容的旧抽屉，通过
 `io.legado.app.ui.widget.dialog.createNgBottomDrawerViewHost` 嵌入同一

@@ -79,6 +79,8 @@ import io.legado.app.utils.observeEvent
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.startActivity
+import io.legado.app.ui.main.bookshelf.motion.ShelfCoverAnchor
+import io.legado.app.ui.main.bookshelf.motion.openShelfBook
 import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.startService
 import io.legado.app.utils.toastOnUi
@@ -114,6 +116,7 @@ class BooksFragment() : BaseFragment(0),
         arguments = bundle
     }
 
+    internal val groupPage = BookshelfGroupPage()
     private val activityViewModel by activityViewModels<MainViewModel>()
     private val layoutMode by lazy { AppConfig.activeBookshelfLayoutMode }
     private var layoutProfile by mutableStateOf(AppConfig.getBookshelfLayoutProfile(layoutMode))
@@ -202,6 +205,7 @@ class BooksFragment() : BaseFragment(0),
             NgAppTheme {
                 val bottomInset = with(LocalDensity.current) { bottomInsetPx.toDp() }
                 BookshelfBooksScreen(
+                    groupPage = groupPage,
                     books = bookItems,
                     layoutMode = layoutMode,
                     columns = layoutProfile.columns,
@@ -327,8 +331,8 @@ class BooksFragment() : BaseFragment(0),
         return bookItems.size
     }
 
-    private fun open(book: Book) {
-        startActivityForBook(book)
+    private fun open(book: Book, anchor: ShelfCoverAnchor) {
+        openShelfBook(book, anchor)
     }
 
     private fun openBookInfo(book: Book) {

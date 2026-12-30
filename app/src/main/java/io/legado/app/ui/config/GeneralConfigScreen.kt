@@ -48,7 +48,6 @@ internal data class GeneralConfigScreenState(
     val language: String = "auto",
     val replaceEnableDefault: Boolean = true,
     val showAddToShelfAlert: Boolean = true,
-    val updateToVariant: String = "default_version",
     val autoUpdateVariant: Boolean = true,
     val showMangaUi: Boolean = true,
     val processText: Boolean = true,
@@ -64,7 +63,6 @@ internal fun GeneralConfigScreen(
     onLanguageClick: () -> Unit,
     onReplaceEnableDefaultChanged: (Boolean) -> Unit,
     onShowAddToShelfAlertChanged: (Boolean) -> Unit,
-    onUpdateToVariantClick: () -> Unit,
     onAutoUpdateVariantChanged: (Boolean) -> Unit,
     onShowMangaUiChanged: (Boolean) -> Unit,
     onProcessTextChanged: (Boolean) -> Unit,
@@ -75,9 +73,6 @@ internal fun GeneralConfigScreen(
 ) {
     val languageOptions = stringArrayResource(R.array.language_value)
         .zip(stringArrayResource(R.array.language))
-        .map { (value, label) -> GeneralChoiceOption(value, label) }
-    val updateVariantOptions = stringArrayResource(R.array.default_app_variant_value)
-        .zip(stringArrayResource(R.array.default_app_variant))
         .map { (value, label) -> GeneralChoiceOption(value, label) }
     Column(
         modifier = Modifier
@@ -105,13 +100,6 @@ internal fun GeneralConfigScreen(
                 summary = stringResource(R.string.show_add_to_shelf_alert_summary),
                 checked = state.showAddToShelfAlert,
                 onCheckedChange = onShowAddToShelfAlertChanged,
-            )
-            GeneralChoiceSettingItem(
-                title = stringResource(R.string.update_to_variant_title),
-                summary = stringResource(R.string.update_to_variant_summary),
-                selectedValue = state.updateToVariant,
-                options = updateVariantOptions,
-                onClick = onUpdateToVariantClick,
             )
             GeneralSwitchSettingItem(
                 title = stringResource(R.string.auto_update),
@@ -165,12 +153,10 @@ private fun GeneralChoiceSettingItem(
     selectedValue: String,
     options: List<GeneralChoiceOption>,
     onClick: () -> Unit,
-    summary: String? = null,
 ) {
     val selectedLabel = options.firstOrNull { it.value == selectedValue }?.label.orEmpty()
     NgSettingsItem(
         title = title,
-        summary = summary,
         trailing = NgSettingsTrailing.CUSTOM,
         customTrailing = { NgSettingsValueChip(selectedLabel) },
         onClick = onClick,

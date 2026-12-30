@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
@@ -42,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -120,6 +123,7 @@ internal data class ModeDrawerState(
     val multiRole: Boolean = AppConfig.readAloudMultiRole,
     val roleEngine: String? = null,
     val singleVoice: String? = null,
+    val singleEngine: String? = null,
     val automation: BookTtsAutomationConfig.Settings = BookTtsAutomationConfig.Settings()
 )
 
@@ -142,9 +146,17 @@ internal class ReadAloudModeDialog : ReadAloudComposeBottomSheet() {
                         modifier = Modifier.fillMaxWidth().navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 6.dp),
                     ) {
+                        val workerCount by AppConfig.readAloudWorkerCounts.collectAsState()
                         ModeMainContent(
                             state = state,
                             onDismiss = { dismissAllowingStateLoss() },
+                            workerCount = workerCount,
+                            onWorkerCountChange = ::setWorkerCount,
+                            onOpenEngine = {
+                                (activity as? ReadAloudPlayerActivity)?.openEngineConfig()
+                                dismissAllowingStateLoss()
+                            },
+                            onOpenSystemTts = IntentHelp::openTTSSetting,
                             onModeChange = { enabled ->
                                 (activity as? ReadAloudPlayerActivity)?.setMultiRoleEnabled(enabled)
                                 refreshState()
@@ -181,20 +193,29 @@ internal class ReadAloudModeDialog : ReadAloudComposeBottomSheet() {
         val multi = AppConfig.readAloudMultiRole
         state = ModeDrawerState(multiRole = multi, automation = BookTtsAutomationConfig.get(key))
         refreshJob = viewLifecycleOwner.lifecycleScope.launch {
-            val label = withContext(IO) {
+            val (label, singleEngine) = withContext(IO) {
                 if (multi) {
-                    VoiceSettingsState.load(key, multi = true).roleEngine
+                    VoiceSettingsState.load(key, multi = true).roleEngine to null
                 } else {
                     ReadAloudVoices.prepare(key, multi = false)
                     val engine = ReadAloudVoices.playback(key, multi = false).engine
-                    engine?.activeVoice()?.name?.takeIf { it.isNotBlank() } ?: engine?.name
+                    val voice = engine?.activeVoice()?.name?.takeIf { it.isNotBlank() } ?: engine?.name
+                    voice to (engine?.name ?: "未选择")
                 }
             }
             if (workKey() != key || state.multiRole != multi) return@launch
             state = if (multi) state.copy(roleEngine = label) else {
-                state.copy(singleVoice = label ?: getString(R.string.read_aloud_player_choose_voice))
+                state.copy(
+                    singleVoice = label ?: getString(R.string.read_aloud_player_choose_voice),
+                    singleEngine = singleEngine,
+                )
             }
         }
+    }
+
+    private fun setWorkerCount(count: Int) {
+        // 调度器直接观察并发设置，重启朗读会取消在途合成。
+        context?.putPrefString(PreferKey.readAloudWorkerCount, count.coerceIn(1, 5).toString())
     }
 
     private fun setStagedVoice(enabled: Boolean) {
@@ -224,6 +245,10 @@ internal class ReadAloudModeDialog : ReadAloudComposeBottomSheet() {
 internal fun ColumnScope.ModeMainContent(
     state: ModeDrawerState,
     onDismiss: () -> Unit,
+    workerCount: Int,
+    onWorkerCountChange: (Int) -> Unit,
+    onOpenEngine: () -> Unit,
+    onOpenSystemTts: () -> Unit,
     onModeChange: (Boolean) -> Unit,
     onChooseVoice: () -> Unit,
     onChooseRoleEngine: () -> Unit,
@@ -231,12 +256,32 @@ internal fun ColumnScope.ModeMainContent(
     onThoughtEffectChange: (Boolean) -> Unit,
     onStoryboard: () -> Unit,
 ) {
+    var showEngineSettings by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val onBack = { showEngineSettings = false }
+    BackHandler(enabled = showEngineSettings, onBack = onBack)
+    if (showEngineSettings) {
+        EngineSettingsContent(
+            engineSummary = if (state.multiRole) stringResource(R.string.tts_engine_settings_summary)
+                else state.singleEngine ?: "正在读取…",
+            workerCount = workerCount,
+            onBack = onBack,
+            onOpenEngine = onOpenEngine,
+            onOpenSystemTts = onOpenSystemTts,
+            onWorkerCountChange = onWorkerCountChange,
+        )
+        return
+    }
     NgLongDrawerHeader(
         title = stringResource(R.string.read_aloud_player_voices),
         centerTitle = true,
         onNavigationClick = onDismiss,
+        actionIconRes = R.drawable.ic_settings,
+        actionContentDescription = stringResource(R.string.read_aloud_player_engine_settings),
+        onActionClick = { showEngineSettings = true },
     )
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxWidth()
             .weight(1f, fill = false),
@@ -323,6 +368,43 @@ internal fun ColumnScope.ModeMainContent(
 }
 
 @Composable
+private fun ColumnScope.EngineSettingsContent(
+    engineSummary: String,
+    workerCount: Int,
+    onBack: () -> Unit,
+    onOpenEngine: () -> Unit,
+    onOpenSystemTts: () -> Unit,
+    onWorkerCountChange: (Int) -> Unit,
+) {
+    ListeningSubDrawerHeader(
+        title = stringResource(R.string.read_aloud_player_engine_settings),
+        onBack = onBack,
+    )
+    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+        item {
+            ListeningSettingsGroup(title = null) {
+                ListeningActionRow(
+                    title = "朗读引擎管理",
+                    summary = engineSummary,
+                    onClick = onOpenEngine,
+                )
+                ListeningDivider()
+                ListeningActionRow(
+                    title = "系统 TTS 设置",
+                    summary = "打开 Android 系统发音设置",
+                    onClick = onOpenSystemTts,
+                )
+                ListeningDivider()
+                WorkerCountRow(
+                    value = workerCount,
+                    onValueChangeFinished = onWorkerCountChange,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun listeningCardColor(alpha: Float): Color =
     if (LocalNgListeningDrawerGlass.current) ngDrawerContentCardColor() else Color(NgTheme.colors.surface).copy(alpha = alpha)
 
@@ -387,8 +469,6 @@ private data class MoreDrawerState(
     val mediaButtonPerNext: Boolean,
     val readByPage: Boolean,
     val skipChapterTitle: Boolean,
-    val workerCount: Int,
-    val engineName: String,
     val displaySettings: ReadAloudPlayerDisplaySettings,
     val audioCacheLimitGiB: Int = ReadAloudAudioCacheBudget.DEFAULT_GIB,
     val audioCacheUsageBytes: Long? = null,
@@ -398,6 +478,7 @@ private enum class MoreDrawerScreen {
     SETTINGS,
     DIALOGUE,
     MOTION,
+    TASK_LOG,
 }
 
 internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
@@ -412,21 +493,12 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        state = loadState(engineName = "正在读取…")
+        state = loadState()
         refreshAudioCacheUsage()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val engineName = withContext(IO) {
-                runCatching {
-                    val key = ReadBook.book?.let { BookCharacterProfile.workKey(it.name, it.author) }.orEmpty()
-                    if (AppConfig.readAloudMultiRole) "管理引擎和发音人"
-                    else ReadAloudVoices.playback(key, false).engine?.name ?: "未选择"
-                }.getOrDefault("未选择")
-            }
-            state = state?.copy(engineName = engineName)
-        }
         motionState = ListeningMotionConfig.current()
         requestedPackageId = (savedInstanceState ?: arguments)?.getString(LISTENING_EFFECT_REQUEST)
         screen = when {
+            savedInstanceState?.getBoolean("taskLog") == true -> MoreDrawerScreen.TASK_LOG
             savedInstanceState?.getBoolean("motionScreen") ?: (requestedPackageId != null) -> MoreDrawerScreen.MOTION
             savedInstanceState?.getBoolean("dialogueScreen") == true &&
                 (activity as? ReadAloudPlayerActivity)?.showingDialogue == true -> MoreDrawerScreen.DIALOGUE
@@ -446,16 +518,11 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
                             showingDialogue = (activity as? ReadAloudPlayerActivity)?.showingDialogue == true,
                             onOpenDialogue = { screen = MoreDrawerScreen.DIALOGUE },
                             onToggle = ::toggle,
-                            onWorkerCountChange = ::setWorkerCount,
                             onSelectBackground = ::selectBackground,
-                            onOpenEngine = {
-                                (activity as? ReadAloudPlayerActivity)?.openEngineConfig()
-                                dismissAllowingStateLoss()
-                            },
-                            onOpenSystemTts = IntentHelp::openTTSSetting,
                             clearingCache = clearingCache,
                             onClearCache = { showClearCacheConfirmation = true },
                             onAudioCacheLimitClick = { showAudioCacheSettings = true },
+                            onOpenTaskLog = { screen = MoreDrawerScreen.TASK_LOG },
                             onStop = {
                                 val player = activity as? ReadAloudPlayerActivity
                                     ?: return@ReadAloudMoreSheetContent
@@ -464,6 +531,10 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
                                 player.finish()
                             },
                         )
+                    }
+
+                    MoreDrawerScreen.TASK_LOG -> MoreDrawerSurface {
+                        ReadAloudTaskLogSheetContent(onBack = ::closeSubpage)
                     }
 
                     MoreDrawerScreen.DIALOGUE -> state?.displaySettings?.dialogue?.let { settings ->
@@ -581,7 +652,7 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
         }
     }
 
-    private fun loadState(engineName: String): MoreDrawerState {
+    private fun loadState(): MoreDrawerState {
         val context = requireContext()
         return MoreDrawerState(
             ignoreAudioFocus = context.getPrefBoolean(PreferKey.ignoreAudioFocus, false),
@@ -590,8 +661,6 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
             mediaButtonPerNext = context.getPrefBoolean("mediaButtonPerNext", false),
             readByPage = context.getPrefBoolean(PreferKey.readAloudByPage, false),
             skipChapterTitle = context.getPrefBoolean(PreferKey.skipReadAloudChapterTitle, false),
-            workerCount = AppConfig.readAloudWorkerCount.coerceIn(1, 5),
-            engineName = engineName,
             displaySettings = ReadAloudPlayerDisplayConfig.forReadAloud(),
             audioCacheLimitGiB = ReadAloudCacheManager.audioCacheLimitGiB,
         )
@@ -684,13 +753,6 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
         (activity as? ReadAloudPlayerActivity)?.previewDisplaySettings(settings)
     }
 
-    private fun setWorkerCount(count: Int) {
-        val normalized = count.coerceIn(1, 5)
-        // 调度器直接观察并发设置，重启朗读会取消在途合成。
-        context?.putPrefString(PreferKey.readAloudWorkerCount, normalized.toString())
-        state = state?.copy(workerCount = normalized)
-    }
-
     private fun selectBackground(background: ReadAloudPlayerBackground) {
         val display = state?.displaySettings ?: return
         if (display.background(motionState.enabled) == background) return
@@ -735,6 +797,7 @@ internal class ReadAloudMoreDialog : ReadAloudComposeBottomSheet() {
         super.onSaveInstanceState(outState)
         outState.putBoolean("motionScreen", screen == MoreDrawerScreen.MOTION)
         outState.putBoolean("dialogueScreen", screen == MoreDrawerScreen.DIALOGUE)
+        outState.putBoolean("taskLog", screen == MoreDrawerScreen.TASK_LOG)
         outState.putString(LISTENING_EFFECT_REQUEST, requestedPackageId)
     }
 
@@ -1011,6 +1074,12 @@ private fun PlayerDisplaySettingsGroup(
 }
 
 @Composable
+private fun MoreDrawerSurface(content: @Composable ColumnScope.() -> Unit) {
+    val drawerHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+    NgBottomDrawerSurface(Modifier.fillMaxWidth().height(drawerHeight), content = content)
+}
+
+@Composable
 private fun ReadAloudMoreSheetContent(
     state: MoreDrawerState,
     listState: LazyListState,
@@ -1019,23 +1088,16 @@ private fun ReadAloudMoreSheetContent(
     showingDialogue: Boolean,
     onOpenDialogue: () -> Unit,
     onToggle: (MoreToggle, Boolean) -> Unit,
-    onWorkerCountChange: (Int) -> Unit,
     onSelectBackground: (ReadAloudPlayerBackground) -> Unit,
-    onOpenEngine: () -> Unit,
-    onOpenSystemTts: () -> Unit,
     clearingCache: Boolean,
     onClearCache: () -> Unit,
     onAudioCacheLimitClick: () -> Unit,
+    onOpenTaskLog: () -> Unit,
     onStop: () -> Unit,
 ) {
-    val drawerHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
     val bgmContext = LocalContext.current
     val bgmSettings by io.legado.app.help.bgm.BgmRepository.settings.collectAsState()
-    NgBottomDrawerSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(drawerHeight),
-    ) {
+    MoreDrawerSurface {
         val groupBackgroundColor = ngDrawerImageContentCardColor(
             listeningCardColor(0.84f)
         )
@@ -1130,30 +1192,21 @@ private fun ReadAloudMoreSheetContent(
                             checked = state.skipChapterTitle,
                             onCheckedChange = { onToggle(MoreToggle.SKIP_CHAPTER_TITLE, it) },
                         )
-                        ListeningDivider()
-                        WorkerCountRow(
-                            value = state.workerCount,
-                            onValueChangeFinished = onWorkerCountChange,
-                        )
                     }
                 }
-                item {
-                    ListeningSettingsGroup(
-                        title = "朗读引擎",
-                        backgroundColor = groupBackgroundColor,
-                    ) {
-                        ListeningActionRow(
-                            title = "朗读引擎管理",
-                            summary = state.engineName,
-                            onClick = onOpenEngine,
-                        )
-                        ListeningDivider()
-                        ListeningActionRow(
-                            title = "系统 TTS 设置",
-                            summary = "打开 Android 系统发音设置",
-                            onClick = onOpenSystemTts,
-                        )
-                    }
+                item(key = "listening-log") {
+                    ListeningActionRow(
+                        title = LISTENING_LOG_TITLE,
+                        summary = listeningLogSummary(),
+                        leadingIcon = Icons.Outlined.Description,
+                        onClick = onOpenTaskLog,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = with(LocalDensity.current) { 48.sp.toDp() + 8.dp })
+                            .ngDrawerImageContentCardShadow(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(actionBackgroundColor),
+                    )
                 }
                 item {
                     ListeningActionRow(

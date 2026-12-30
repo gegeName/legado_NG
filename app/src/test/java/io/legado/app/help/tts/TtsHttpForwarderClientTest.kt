@@ -698,6 +698,71 @@ class TtsHttpForwarderClientTest {
     }
 
     @Test
+    fun fishAudioSelectsOnlyFreeModelsAndSeparatesTheirAudioCaches() {
+        val engine = scriptEngineFromAssetFile("fish_audio.js")
+        val result = evaluateScript(engine, """
+            (function() {
+                function request(model) {
+                    return synthesize("且慢。", voices()[0], {}, {apiKey:"test-only", model:model}, {});
+                }
+                function rejected(model) {
+                    try { request(model); return false; } catch (e) { return String(e).indexOf("免费模型") >= 0; }
+                }
+                return {
+                    options:options(), initial:request(), blank:request(" "), legacy:request("s2.1-pro-free"),
+                    current:request("s3-pro-free"), blocked:rejected("s3-pro") && rejected("s2.1-pro-fre")
+                };
+            })()
+        """.trimIndent())
+        val fields = TtsScriptEngineClient.parseOptionsResult(result["options"].toString())
+        assertEquals(listOf("apiKey", "model"), fields.map { it.safeKey })
+        assertEquals("password", fields.first().normalizedType)
+        val model = fields.last()
+        assertEquals("select", model.normalizedType)
+        assertEquals("s3-pro-free", model.defaultValue)
+        assertEquals(listOf("s3-pro-free", "s2.1-pro-free"), model.safeValues.map { it.value })
+        fun header(key: String) = result[key].asJsonObject["headers"].asJsonObject["model"].asString
+        assertEquals("s3-pro-free", header("initial"))
+        assertEquals("s3-pro-free", header("blank"))
+        assertEquals("s3-pro-free", header("current"))
+        assertEquals("s2.1-pro-free", header("legacy"))
+        assertTrue(result["blocked"].asBoolean)
+        assertEquals(result["current"].asJsonObject["body"], result["legacy"].asJsonObject["body"])
+        fun cacheKey(value: String) = TtsScriptEngineClient.audioCacheKey(
+            engine.copy(optionValues = mapOf("model" to value)), "且慢。", TtsEngineStore.FISH_NARRATOR_ID
+        )
+        assertNotEquals(cacheKey("s3-pro-free"), cacheKey("s2.1-pro-free"))
+    }
+
+    @Test
+    fun fishModelUpgradePreservesTheOriginalCatalogAndLeavesEditedScriptsAlone() {
+        val current = scriptEngineFromAssetFile("fish_audio.js")
+        // 原版 1.1.0 与新版共用 638 个音色，测试只还原旧选项和固定请求头。
+        val script = current.script.replace("\r\n", "\n")
+        val original = script.replaceRange(
+            script.indexOf("var FISH_MODELS"), script.indexOf("function voices("),
+            """function options() {
+              |    return [{key:"apiKey",label:"Fish API Key",type:"password",defaultValue:""}];
+              |}
+              |
+              |""".trimMargin()
+        ).replace("// @version 1.2.0", "// @version 1.1.0")
+            .replace("model:fishModel(options)", "model:\"s3-pro-free\"")
+        val saved = current.copy(
+            name = "我的 Fish", script = original, enabled = false, optionValues = mapOf("apiKey" to "test-only"),
+            activeVoiceId = TtsEngineStore.FISH_NARRATOR_ID, disabledVoiceIds = listOf("hidden")
+        )
+        val updated = TtsEngineStore.updateDefaultScriptForTest(saved, current)
+        assertEquals(saved.copy(script = current.script), updated)
+        assertTrue(TtsEngineStore.preservesVoiceCatalogOnDefaultUpgrade(saved, updated))
+        val windows = saved.copy(script = original.replace("\n", "\r\n"))
+        assertEquals(updated, TtsEngineStore.updateDefaultScriptForTest(windows, current))
+        for (custom in listOf(saved.copy(script = original + "// edited"), saved.copy(resourceManaged = true))) {
+            assertEquals(custom, TtsEngineStore.updateDefaultScriptForTest(custom, current))
+        }
+    }
+
+    @Test
     fun mimoBuiltInEngineConsumesExpressiveFieldsAsInstructions() {
         val engine = scriptEngineFromAssetFile("mimo_v25_tts.js")
 
@@ -1285,9 +1350,12 @@ class TtsHttpForwarderClientTest {
         assertEquals(true, TtsEngineStore.normalizeEditedEngine(parsed, engine).isFailure)
     }
 
-    private fun evaluateNextEdgeScript(expression: String): JsonObject {
-        val engine = scriptEngineFromAssetFile("next_edge_proxy.js")
-        return JsonParser.parseString(RhinoScriptEngine.eval(engine.script + "\nJSON.stringify($expression);").toString()).asJsonObject
+    private fun evaluateNextEdgeScript(expression: String): JsonObject =
+        evaluateScript(scriptEngineFromAssetFile("next_edge_proxy.js"), expression)
+
+    private fun evaluateScript(engine: TtsEngineSetting, expression: String): JsonObject {
+        val json = RhinoScriptEngine.eval(engine.script + "\nJSON.stringify($expression);").toString()
+        return JsonParser.parseString(json).asJsonObject
     }
 
     private fun scriptEngineFromAssetFile(fileName: String): TtsEngineSetting {

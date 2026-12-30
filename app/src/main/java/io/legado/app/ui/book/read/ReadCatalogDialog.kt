@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -154,6 +155,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal class CatalogChapterActions(
+    val header: @Composable () -> Unit,
+    val chapter: @Composable (BookChapter) -> Unit,
+    val subpage: (@Composable () -> Unit)? = null,
+)
+
 internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
 
     private companion object {
@@ -178,6 +185,9 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
     protected open fun maxChapterIndexExclusive(): Int? = null
 
     protected abstract fun onChapterSelected(chapter: BookChapter)
+
+    @Composable
+    protected open fun chapterActions(book: Book): CatalogChapterActions? = null
 
     protected open fun showBookmarks(): Boolean = false
 
@@ -278,6 +288,7 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
         (view as ComposeView).setContent {
             val catalogContent: @Composable () -> Unit = {
                 ReadCatalogPanel(
+                    chapterActions = chapterActions(book),
                     chapterCount = chapterCount,
                     bookmarks = bookmarks,
                     cachedChapterFiles = cachedChapterFiles,
@@ -731,6 +742,7 @@ private const val CATALOG_RETAINED_PAGE_RADIUS = 2
 @Composable
 private fun ReadCatalogPanel(
     book: Book,
+    chapterActions: CatalogChapterActions?,
     onDismiss: () -> Unit,
     chapterCount: Int,
     bookmarks: List<Bookmark>,
@@ -1240,7 +1252,12 @@ private fun ReadCatalogPanel(
         return
     }
 
-    BackHandler(enabled = !persistentChapterSearch && toolsExpanded) { collapseTools() }
+    val subpage = chapterActions?.subpage
+    BackHandler(enabled = subpage == null && !persistentChapterSearch && toolsExpanded) { collapseTools() }
+    // 从子页返回时沿用原列表的滚动位置，避免再次自动定位到当前播放章。
+    val retainedPosition = if (chapterActions != null) {
+        remember(book.bookUrl, query, descending) { mutableStateOf(false) }
+    } else null
     val content: @Composable () -> Unit = {
         val listBackgroundColor = if (visualStyle != CatalogDrawerVisualStyle.LISTENING) {
             Color.Transparent
@@ -1264,6 +1281,7 @@ private fun ReadCatalogPanel(
             } else {
                 NgLongDrawerHeader(
                     title = stringResource(R.string.chapter_list),
+                    navigationContent = chapterActions?.header,
                     actionIconRes = R.drawable.ic_tts_params_grid,
                     actionContentDescription = stringResource(R.string.menu),
                     actionActive = toolsActive,
@@ -1377,6 +1395,8 @@ private fun ReadCatalogPanel(
                     } else if (pageTab == CatalogTab.Chapters) {
                         CatalogChapterList(
                             bookUrl = book.bookUrl,
+                            chapterAction = chapterActions?.chapter,
+                            retainedPosition = retainedPosition,
                             outlineCache = outlineCache,
                             visibleOutline = visibleOutline.takeIf { query.isBlank() },
                             collapsedVolumes = collapsedVolumes,
@@ -1440,7 +1460,7 @@ private fun ReadCatalogPanel(
         }
     } else {
         NgBottomDrawerSurface(modifier = Modifier.fillMaxSize(), themeProfile = null) {
-            content()
+            if (subpage == null) content() else subpage()
         }
     }
 }
@@ -1814,6 +1834,8 @@ private fun CatalogChapterList(
     loadChapterPage: suspend (String, Boolean, Int, Int) -> List<CatalogChapter>,
     onChapterCountChanged: (Int) -> Unit,
     onChapterClick: (BookChapter) -> Unit,
+    chapterAction: (@Composable (BookChapter) -> Unit)? = null,
+    retainedPosition: MutableState<Boolean>? = null,
     compact: Boolean = false,
     dense: Boolean = false,
     volumeChildIndices: Set<Int> = emptySet(),
@@ -1821,7 +1843,7 @@ private fun CatalogChapterList(
     var queriedItemCount by remember(query, descending) { mutableStateOf(0) }
     val itemCount = visibleOutline?.size ?: queriedItemCount
     var datasetLoading by remember(query, descending) { mutableStateOf(true) }
-    var initialPositionApplied by remember(query, descending) { mutableStateOf(false) }
+    val initialPositionApplied = retainedPosition ?: remember(query, descending) { mutableStateOf(false) }
     val loadedPages = remember(query, descending, dataVersion, useReplace, visibleOutline) {
         mutableStateMapOf<Int, List<CatalogChapter>>()
     }
@@ -1833,8 +1855,8 @@ private fun CatalogChapterList(
         val totalCount = visibleOutline?.size ?: if (query.isBlank()) chapterCount else loadChapterCount(query)
         queriedItemCount = totalCount
         onChapterCountChanged(totalCount)
-        if (visibleOutline != null && outlineCache.hasTransition) initialPositionApplied = true
-        if (totalCount > 0 && !initialPositionApplied) {
+        if (visibleOutline != null && outlineCache.hasTransition) initialPositionApplied.value = true
+        if (totalCount > 0 && !initialPositionApplied.value) {
             withFrameNanos { }
             val currentPosition = if (visibleOutline != null) {
                 catalogVisiblePosition(visibleOutline, currentChapterIndex, reversed)
@@ -1844,7 +1866,7 @@ private fun CatalogChapterList(
                 0
             }
             listState.scrollToItem((currentPosition - 1).coerceAtLeast(0))
-            initialPositionApplied = true
+            initialPositionApplied.value = true
         }
         datasetLoading = false
     }
@@ -1988,6 +2010,7 @@ private fun CatalogChapterList(
                         contentColor = contentColor,
                         mutedColor = mutedColor,
                         volumeExpanded = volumeExpanded,
+                        chapterAction = chapterAction,
                         onClick = click,
                     )
                 }
@@ -2010,6 +2033,7 @@ internal fun NgCatalogChapterRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     volumeExpanded: Boolean? = null,
+    chapterAction: (@Composable (BookChapter) -> Unit)? = null,
 ) {
     val cardColor = catalogCardColor()
     val cardShape = RoundedCornerShape(NgTheme.shapes.largeDp.dp)
@@ -2044,7 +2068,12 @@ internal fun NgCatalogChapterRow(
                     Modifier.clickable(onClick = onClick)
                 }
             )
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(
+                start = 12.dp,
+                end = if (chapterAction != null && !chapter.isVolume) 2.dp else 12.dp,
+                top = 9.dp,
+                bottom = 9.dp,
+            ),
         verticalArrangement = if (chapterTag == null) Arrangement.Center else Arrangement.Top,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2095,6 +2124,7 @@ internal fun NgCatalogChapterRow(
                         tint = mutedColor.copy(alpha = 0.72f),
                     )
                 }
+                if (!chapter.isVolume) chapterAction?.invoke(chapter)
             }
         }
         if (chapterTag != null) {

@@ -59,10 +59,14 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
+import io.legado.app.constant.PageAnim
+import io.legado.app.help.config.ReadPageEffect
+import io.legado.app.help.config.manualPageModes
 import io.legado.app.constant.PreferKey
 import io.legado.app.help.config.PageKeyBindings
 import io.legado.app.help.config.ReadBottomTool
 import io.legado.app.help.config.ReadBottomToolbarSettings
+import io.legado.app.ui.book.read.ReadDrawerStyle
 import io.legado.app.ui.book.read.readFloatingGlassStyle
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandle
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandleVariant
@@ -100,6 +104,8 @@ internal data class ReadMoreConfigUiState(
     val options: Map<String, List<ReadMoreConfigOption>>,
     val thresholdValues: Map<String, Int>,
     val pageAnim: Int,
+    val pageEffect: ReadPageEffect = ReadPageEffect.CURL,
+    val pageEffectSpeed: Float = 1f,
 ) {
     fun boolean(key: String): Boolean = booleans[key] == true
 
@@ -118,6 +124,8 @@ internal data class ReadMoreConfigActions(
     val onThresholdChanged: (String, Int) -> Unit,
     val onPageKeysChanged: (String, String) -> Unit,
     val pageKeyCapture: PageKeyCaptureController,
+    val onEffectChanged: (ReadPageEffect) -> Unit = {},
+    val onEffectSpeedChanged: (Float) -> Unit = {},
 )
 
 @Composable
@@ -132,7 +140,7 @@ internal fun ReadMoreConfigScreen(
     val shortcuts = ReadBottomToolbarSettings.shortcuts(hiddenTools)
     ReadSettingsDrawer(
         title = stringResource(R.string.read_more_settings_title),
-        maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.72f,
+        maxHeight = LocalConfiguration.current.screenHeightDp.dp * ReadDrawerStyle.SETTINGS_MAX_HEIGHT_FRACTION,
     ) {
         NgFormPanel {
             MoreConfigRow {
@@ -382,25 +390,28 @@ internal fun ReadPageTurningScreen(
 ) {
     val contentColor = Color(NgTheme.colors.onSurface)
     val accentColor = Color(NgTheme.colors.primary)
-    ReadSettingsDrawer(title = stringResource(R.string.read_settings_tab_page)) {
+    ReadSettingsDrawer(
+        title = stringResource(R.string.read_settings_tab_page),
+        maxHeight = LocalConfiguration.current.screenHeightDp.dp * ReadDrawerStyle.SETTINGS_MAX_HEIGHT_FRACTION,
+    ) {
         NgFormGroup(stringResource(R.string.page_anim)) {
             ReadStyleDock(
-                labels = listOf(
-                    stringResource(R.string.page_anim_cover),
-                    stringResource(R.string.page_anim_slide),
-                    stringResource(R.string.page_anim_simulation),
-                    stringResource(R.string.page_anim_scroll),
-                    stringResource(R.string.page_anim_none),
-                ),
-                selectedIndex = state.pageAnim,
+                labels = manualPageModes.map { stringResource(it.second) },
+                selectedIndex = manualPageModes.indexOfFirst { it.first == state.pageAnim },
                 contentColor = contentColor,
                 selectedContainerColor = accentColor,
                 selectedContentColor = Color(NgTheme.colors.onPrimary),
-                onSelected = actions.onPageAnimChanged,
+                onSelected = { index ->
+                    val mode = manualPageModes[index].first
+                    if (mode != PageAnim.effectPageAnim || state.pageAnim != mode) actions.onPageAnimChanged(mode)
+                },
                 height = 42.dp,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(1.dp),
             )
+            if (state.pageAnim == PageAnim.effectPageAnim) {
+                ReadPageEffectSettings(state, actions)
+            }
         }
         Spacer(Modifier.height(8.dp))
         NgFormGroup(stringResource(R.string.read_page_section_layout)) {

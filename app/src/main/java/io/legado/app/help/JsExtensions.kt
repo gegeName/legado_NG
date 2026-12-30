@@ -25,6 +25,8 @@ import io.legado.app.help.http.CookieManager.mergeCookies
 import io.legado.app.help.http.NetworkLog
 import io.legado.app.help.http.SSLHelper
 import io.legado.app.help.http.StrResponse
+import io.legado.app.help.http.isBinaryLogMediaType
+import io.legado.app.help.http.looksBinaryForLog
 import io.legado.app.help.source.BookSourceFileAccessPolicy
 import io.legado.app.help.source.sourceSharedCacheStoreOrNull
 import io.legado.app.help.source.SourceHelp
@@ -655,7 +657,7 @@ interface JsExtensions : JsEncodeUtils {
                 statusCode = response.statusCode(),
                 tookMs = networkElapsedMs(start),
                 responseHeaders = NetworkLog.formatHeaders(response.headers()),
-                responseBody = response.body(),
+                responseBody = response.networkLogBody(),
                 source = getTag()
             )
         }
@@ -746,7 +748,7 @@ interface JsExtensions : JsEncodeUtils {
                     method = "POST",
                     url = urlStr,
                     requestHeaders = NetworkLog.formatHeaders(requestHeaders),
-                    requestBody = body,
+                    requestBody = requestHeaders.networkLogBody(body),
                     tookMs = networkElapsedMs(start),
                     error = e,
                     source = getTag()
@@ -761,11 +763,11 @@ interface JsExtensions : JsEncodeUtils {
                 method = "POST",
                 url = urlStr,
                 requestHeaders = NetworkLog.formatHeaders(requestHeaders),
-                requestBody = body,
+                requestBody = requestHeaders.networkLogBody(body),
                 statusCode = response.statusCode(),
                 tookMs = networkElapsedMs(start),
                 responseHeaders = NetworkLog.formatHeaders(response.headers()),
-                responseBody = response.body(),
+                responseBody = response.networkLogBody(),
                 source = getTag()
             )
         }
@@ -1476,4 +1478,14 @@ interface JsExtensions : JsEncodeUtils {
         return ThemeConfig.getDurConfig(appCtx).toMap()
     }
 
+}
+
+private fun Connection.Response.networkLogBody(): String? {
+    if (isBinaryLogMediaType(contentType())) return null
+    return body().takeUnless { it.looksBinaryForLog() }
+}
+
+private fun Map<String, String>.networkLogBody(body: String): String? {
+    val type = entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value
+    return body.takeUnless { isBinaryLogMediaType(type) || it.looksBinaryForLog() }
 }

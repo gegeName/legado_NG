@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -400,6 +401,7 @@ internal data class ReadStyleActions(
     val onFloatingSideToolsChanged: () -> Unit = {},
     val floatingSideToolCapacity: () -> Int,
     val onFloatingTabChanged: (FloatingSettingsTab) -> Unit = {},
+    val onRootHeightChanged: (Float) -> Unit = {},
 )
 
 @Composable
@@ -556,7 +558,7 @@ private fun ReadStyleRoot(
         screenHeight * 0.58f
     } else if (page == ReadStylePage.TITLE) {
         // Inline segmentation controls can expand the title card without hiding them.
-        screenHeight * 0.85f
+        screenHeight * ReadDrawerStyle.SETTINGS_MAX_HEIGHT_FRACTION
     } else if (page == ReadStylePage.PAGE) {
         // Show the EPUB controls inline while keeping a scroll fallback on short screens.
         screenHeight * 0.85f
@@ -571,8 +573,10 @@ private fun ReadStyleRoot(
     val pages = listOf(
         ReadStylePage.PRESET, ReadStylePage.APPEARANCE, ReadStylePage.ADJUST, ReadStylePage.HIGHLIGHT,
     )
+    val screenHeightPx = with(LocalDensity.current) { screenHeight.toPx() }
     Column(
         Modifier.fillMaxWidth().heightIn(max = maxHeight)
+            .onSizeChanged { actions.onRootHeightChanged(it.height / screenHeightPx) }
             .padding(bottom = if (page == ReadStylePage.PRESET) 20.dp else 10.dp),
     ) {
         ReadStyleDock(
