@@ -1,5 +1,6 @@
 package io.legado.app.help.glide
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -47,6 +48,17 @@ internal data class ReaderBitmapLimitTransformation(private val budget: ReaderBi
     override fun updateDiskCacheKey(messageDigest: MessageDigest) {
         messageDigest.update("reader-bitmap-limit-v1:${budget.maxPixels}:${budget.maxEdge}".toByteArray(Charsets.UTF_8))
     }
+}
+
+internal fun <T> RequestBuilder<T>.withMangaReaderDecodeBudget(
+    context: Context,
+    viewportWidth: Int = context.resources.displayMetrics.widthPixels,
+    viewportHeight: Int? = null,
+    colorTransform: Transformation<Bitmap>? = null,
+): RequestBuilder<T> {
+    val use = if (colorTransform == null) ReaderBitmapBudget.Use.MANGA else ReaderBitmapBudget.Use.FILTERED_MANGA
+    val budget = ReaderBitmapBudget.forContext(context, use)
+    return withReaderDecodeBudget(budget, viewportWidth, viewportHeight ?: budget.maxEdge, colorTransform)
 }
 
 internal fun <T> RequestBuilder<T>.withReaderDecodeBudget(

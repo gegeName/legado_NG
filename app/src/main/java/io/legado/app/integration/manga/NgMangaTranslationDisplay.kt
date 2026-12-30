@@ -1,29 +1,35 @@
 package io.legado.app.integration.manga
 
 import androidx.compose.runtime.*
+import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.Book
 import io.legado.app.integration.image.NgOriginalImageResources
 import io.legado.features.api.host.ResourcePriority
 import io.legado.features.api.manga.TranslationFileLease
-import io.legado.features.api.manga.TranslationPageStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.io.File
 
 @Stable
 internal class NgMangaTranslationDisplay {
-    var file by mutableStateOf<File?>(null)
-    var version by mutableStateOf<String?>(null)
-    var status by mutableStateOf<TranslationPageStatus?>(null)
+    var result by mutableStateOf<TranslationFileLease?>(null, referentialEqualityPolicy())
     var failed by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var translating by mutableStateOf(false)
     var revision by mutableIntStateOf(0)
+    private var startedRetryRevision = 0
+
     fun retry() { revision++ }
-    fun displayFailed() { file = null; failed = true }
+
+    fun takeRetry(revision: Int): Boolean {
+        if (revision == startedRetryRevision) return false
+        startedRetryRevision = revision
+        return true
+    }
 }
 
 /** Resolves the cached or newly rendered translation for the visible page. */
@@ -33,10 +39,12 @@ internal fun rememberNgMangaTranslation(book: Book?, url: String, chapterId: Str
     val state = remember(book?.bookUrl, book?.origin, url, chapterId, index) { NgMangaTranslationDisplay() }
     val generation = remember(state, settingsRevision) { book?.let { NgOriginalImageResources.generation(it.bookUrl) } ?: 0L }
     val currentActive by rememberUpdatedState(active)
-    LaunchedEffect(state, enabled, settingsRevision, state.revision) {
+    val retryRevision = state.revision
+    LaunchedEffect(state, enabled, settingsRevision, retryRevision) {
         state.failed = false
         if (!enabled || book == null) {
-            state.file = null; state.version = null; state.status = null; state.busy = false
+            state.result = null
+            state.busy = false
             return@LaunchedEffect
         }
         var lease: TranslationFileLease? = null
@@ -47,17 +55,20 @@ internal fun rememberNgMangaTranslation(book: Book?, url: String, chapterId: Str
             state.busy = true
             lease = NgMangaTranslationBridge.translate(
                 book.copy(), url, chapterId, index, ResourcePriority.VISIBLE,
-                force = state.revision > 0,
+                force = state.takeRetry(retryRevision),
                 generation = generation,
                 onNeedsTranslation = { withContext(Dispatchers.Main.immediate) { state.translating = true } },
             )
-            state.file = lease.file; state.version = lease.version; state.status = lease.status; state.busy = false
+            state.result = lease
+            state.busy = false
+            state.translating = false
             awaitCancellation()
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { state.failed = true; state.busy = false }
-        finally {
-            state.file = null
-            state.version = null
+        } catch (e: Exception) {
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            AppLog.put("漫画前台翻译失败 页=${index + 1}", e)
+            state.failed = true
+        } finally {
+            state.result = null
             state.busy = false
             state.translating = false
             lease?.close()

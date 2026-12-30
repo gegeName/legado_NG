@@ -36,12 +36,11 @@ import io.legado.app.help.config.NgCoverAlbumStore
 import io.legado.app.help.glide.BlurTransformation
 import io.legado.app.help.glide.ImageLoader
 import io.legado.app.help.glide.OkHttpModelLoader
-import io.legado.app.help.glide.withReaderDecodeBudget
+import io.legado.app.help.glide.withMangaReaderDecodeBudget
 import io.legado.app.model.analyzeRule.AnalyzeRule
 import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.utils.BitmapUtils
-import io.legado.app.utils.ReaderBitmapBudget
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.getPrefBoolean
@@ -193,8 +192,6 @@ object BookCover {
             options = options.set(OkHttpModelLoader.sourceOriginOption, sourceOrigin)
         }
         options = mangaCacheOptions(options, path, sourceOrigin)
-        val use = if (transformation == null) ReaderBitmapBudget.Use.MANGA else ReaderBitmapBudget.Use.FILTERED_MANGA
-        val budget = ReaderBitmapBudget.forContext(context, use)
         return ImageLoader.load(context, path)
             .let { builder ->
                 val book = ReadManga.book
@@ -203,7 +200,7 @@ object BookCover {
             }
             .apply(options)
             .priority(com.bumptech.glide.Priority.HIGH)
-            .withReaderDecodeBudget(budget, viewportWidth, viewportHeight ?: budget.maxEdge, transformation)
+            .withMangaReaderDecodeBudget(context, viewportWidth, viewportHeight, transformation)
             .diskCacheStrategy(DiskCacheStrategy.ALL)
     }
 

@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +57,7 @@ import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
 import io.legado.app.help.glide.progress.ProgressManager
 import io.legado.app.help.glide.withMangaBitmapSize
+import io.legado.app.help.glide.withMangaReaderDecodeBudget
 import io.legado.app.R
 import io.legado.app.model.BookCover
 import io.legado.app.model.ReadManga
@@ -67,7 +69,6 @@ import io.legado.app.integration.manga.NgMangaSpread
 import io.legado.app.integration.manga.NgMangaSpreadImage
 import io.legado.app.integration.manga.NgMangaPdfBridge
 import io.legado.app.integration.manga.rememberNgPdfPreview
-import io.legado.features.api.manga.TranslationPageStatus
 import io.legado.features.api.manga.DisplayItem
 import io.legado.features.adapter.MangaReaderFeatures
 import io.legado.app.integration.image.NgOriginalImageResources
@@ -461,10 +462,20 @@ private fun MangaContinuousImages(ui: MangaReaderState, onPage: (BaseMangaPage) 
                     val visible by remember(list, key) {
                         derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key == key } }
                     }
-                    if (page is MangaPage) MangaImage(page, ui, viewportHeight,
-                        if (ui.horizontal) modifier.height(viewportHeight / ui.scale.coerceAtMost(1f)) else modifier,
-                        visible = visible, imageRatios = imageRatios)
-                    else if (page is NgMangaSpread) NgMangaSpreadImage(page, ui, viewportHeight,
+                    if (page is MangaPage) {
+                        // A long strip's bottom may be outside the viewport while the page is being read.
+                        val chipBottomInset = if (ui.horizontal) null else remember(list, key, height, ui) {
+                            {
+                                val layout = list.layoutInfo
+                                val item = layout.visibleItemsInfo.firstOrNull { it.key == key }
+                                val viewportEnd = minOf(layout.viewportEndOffset, ((height - pan.y) / ui.scale).roundToInt())
+                                item?.let { mangaTranslationChipBottomInset(it.offset, it.size, viewportEnd) } ?: 0
+                            }
+                        }
+                        MangaImage(page, ui, viewportHeight,
+                            if (ui.horizontal) modifier.height(viewportHeight / ui.scale.coerceAtMost(1f)) else modifier,
+                            visible = visible, imageRatios = imageRatios, translationChipBottomInset = chipBottomInset)
+                    } else if (page is NgMangaSpread) NgMangaSpreadImage(page, ui, viewportHeight,
                         modifier.height(viewportHeight), visible)
                 }
                 else if (page is ReaderLoading) Box(modifier.height(if (page.isVolume) viewportHeight else 96.dp), Alignment.Center) {
@@ -508,16 +519,14 @@ internal fun Modifier.mangaTouchObserver(ui: MangaReaderState): Modifier = point
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 internal fun MangaImage(page: MangaPage, ui: MangaReaderState, viewportHeight: androidx.compose.ui.unit.Dp,
-    modifier: Modifier, visible: Boolean, paged: Boolean = false, imageRatios: MangaImageRatioCache? = null) {
+    modifier: Modifier, visible: Boolean, paged: Boolean = false, imageRatios: MangaImageRatioCache? = null,
+    translationChipBottomInset: (() -> Int)? = null) {
     val context = LocalContext.current
     val book = remember(ui.bookUrl, ui.sourceOrigin, ui.translationRevision) {
         ReadManga.book?.takeIf { it.bookUrl == ui.bookUrl && it.origin == ui.sourceOrigin }?.copy()
     }
     val translation = rememberNgMangaTranslation(book, page.mImageUrl, page.chapterIndex.toString(), page.index,
         ui.translationEnabled, ui.active && visible, ui.translationRevision)
-    var translatedImageLoading by remember(translation.file, translation.version, translation.revision, ui.translationRevision) {
-        mutableStateOf(translation.file != null)
-    }
     val pdfPreview = rememberNgPdfPreview(book, page.mImageUrl, ui.active)
     val background = colorResource(R.color.book_ant_10)
     // A prefetched item might have been composed before its file dimensions were available.
@@ -529,9 +538,9 @@ internal fun MangaImage(page: MangaPage, ui: MangaReaderState, viewportHeight: a
     var hasDisplayedImage by remember(page.mImageUrl) { mutableStateOf(false) }
     var failed by remember(page.mImageUrl) { mutableStateOf(false) }
     var loadingIndicatorVisible by remember(page.mImageUrl) { mutableStateOf(false) }
-    LaunchedEffect(loading, failed, hasDisplayedImage, translation.busy, translatedImageLoading) {
+    LaunchedEffect(loading) {
         loadingIndicatorVisible = false
-        if (loading || translation.busy || translatedImageLoading) {
+        if (loading) {
             // Cached images normally complete in the same frame; don't flash a loading cover.
             delay(200)
             loadingIndicatorVisible = true
@@ -565,6 +574,19 @@ internal fun MangaImage(page: MangaPage, ui: MangaReaderState, viewportHeight: a
             MangaColorMode.GRAY -> GrayscaleTransformation()
             else -> null
         }
+    }
+    val translated = translation.result.takeIf { ui.translationEnabled }
+    val translatedFile = translated?.file
+    val translatedImage = remember(context, translated, transform) {
+        mutableStateOf(translatedFile?.let { MangaTranslatedImageState.LOADING })
+    }
+    val showTranslationStatus = ui.translationEnabled && ui.active && visible
+    val translationPending = showTranslationStatus &&
+        (translation.busy || translatedImage.value == MangaTranslatedImageState.LOADING)
+    var translationLoadingVisible by remember(translation) { mutableStateOf(false) }
+    LaunchedEffect(translationPending) {
+        if (translationPending) delay(200)
+        translationLoadingVisible = translationPending
     }
     val filter = remember(ui.filter) { ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
         (255 - ui.filter.r) / 255f, 0f, 0f, 0f, 0f,
@@ -632,41 +654,38 @@ internal fun MangaImage(page: MangaPage, ui: MangaReaderState, viewportHeight: a
                     colorFilter = filter,
                     requestBuilderTransform = request)
             }
-            if (ui.translationEnabled) {
-                translation.file?.let { translated ->
-                    val translatedRequest: (RequestBuilder<Drawable>) -> RequestBuilder<Drawable> =
-                        remember(context, translated, translation.version, transform) {
-                            { builder ->
-                                builder.diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
-                                    .skipMemoryCache(false)
-                                    .signature(com.bumptech.glide.signature.ObjectKey(translation.version.orEmpty()))
-                                    .priority(com.bumptech.glide.Priority.HIGH)
-                                    .withMangaBitmapSize(context.resources.displayMetrics.widthPixels, transform)
-                                    .listener(object : RequestListener<Drawable> {
-                                        override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                                            translatedImageLoading = false
-                                            translation.displayFailed()
-                                            return false
+            if (translated != null && translatedFile != null && translatedImage.value != MangaTranslatedImageState.FAILED) {
+                val translatedRequest: (RequestBuilder<Drawable>) -> RequestBuilder<Drawable> =
+                    remember(translatedImage) {
+                        { builder ->
+                            builder.diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                .skipMemoryCache(false)
+                                .signature(com.bumptech.glide.signature.ObjectKey(translated.version))
+                                .priority(com.bumptech.glide.Priority.HIGH)
+                                .withMangaReaderDecodeBudget(context, colorTransform = transform)
+                                .listener(object : RequestListener<Drawable> {
+                                    override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
+                                        translatedImage.value = MangaTranslatedImageState.FAILED
+                                        return false
+                                    }
+                                    override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
+                                        if (decodedRatio <= 0f && resource.intrinsicWidth > 0 && resource.intrinsicHeight > 0) {
+                                            imageRatios?.put(page.mImageUrl, resource.intrinsicWidth, resource.intrinsicHeight)
+                                            decodedRatio = resource.intrinsicWidth.toFloat() / resource.intrinsicHeight
                                         }
-                                        override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
-                                            if (resource.intrinsicWidth > 0 && resource.intrinsicHeight > 0) {
-                                                imageRatios?.put(page.mImageUrl, resource.intrinsicWidth, resource.intrinsicHeight)
-                                                decodedRatio = resource.intrinsicWidth.toFloat() / resource.intrinsicHeight
-                                            }
-                                            translatedImageLoading = false
-                                            return false
-                                        }
-                                    })
-                            }
+                                        translatedImage.value = MangaTranslatedImageState.READY
+                                        return false
+                                    }
+                                })
                         }
-                    key(translated, translation.version, transform) {
-                        GlideImage(translated, "译图 ${page.index + 1}", imageModifier,
-                            alignment = imageAlignment, contentScale = imageScale, colorFilter = filter,
-                            requestBuilderTransform = translatedRequest)
                     }
+                key(translatedImage) {
+                    GlideImage(translatedFile, "译图 ${page.index + 1}", imageModifier,
+                        alignment = imageAlignment, contentScale = imageScale, colorFilter = filter,
+                        requestBuilderTransform = translatedRequest)
                 }
             }
-            if (showMangaOriginalPlaceholder(loading, failed, hasDisplayedImage || (ui.translationEnabled && translation.file != null && !translatedImageLoading), loadingIndicatorVisible, pdfPreview != null)) Box(Modifier.fillMaxSize().background(background), Alignment.Center) {
+            if (showMangaOriginalPlaceholder(loading, failed, hasDisplayedImage || translatedImage.value == MangaTranslatedImageState.READY, loadingIndicatorVisible, pdfPreview != null)) Box(Modifier.fillMaxSize().background(background), Alignment.Center) {
                 NgLoadingContent(
                     title = when {
                         failed -> "这一页暂时没能加载"
@@ -681,19 +700,23 @@ internal fun MangaImage(page: MangaPage, ui: MangaReaderState, viewportHeight: a
                     onRetry = if (failed) ({ retry++ }) else null,
                 )
             }
-            val translationStatus = if (!ui.translationEnabled) null else when {
-                translation.busy || translatedImageLoading -> if (!loadingIndicatorVisible) null
-                    else if (translation.translating && translation.busy) MangaTranslationStatus.TRANSLATING else MangaTranslationStatus.LOADING
-                translation.failed -> MangaTranslationStatus.FAILED
-                translation.status == TranslationPageStatus.PARTIAL -> MangaTranslationStatus.PARTIAL
-                else -> null
-            }
+            val translationStatus = mangaTranslationStatus(
+                visible = showTranslationStatus,
+                resolving = translation.busy,
+                translating = translation.translating,
+                image = translatedImage.value,
+                showLoading = translationLoadingVisible,
+                failed = translation.failed,
+                result = translated?.status,
+            )
             // Keep the exiting chip's label stable while its fade finishes.
             var lastTranslationStatus by remember { mutableStateOf(MangaTranslationStatus.TRANSLATING) }
             SideEffect { translationStatus?.let { lastTranslationStatus = it } }
             AnimatedVisibility(
                 visible = translationStatus != null,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .offset { IntOffset(0, -(translationChipBottomInset?.invoke() ?: 0)) }
+                    .padding(12.dp),
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(120)),
             ) {

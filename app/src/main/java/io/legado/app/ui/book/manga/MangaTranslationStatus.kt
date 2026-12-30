@@ -28,10 +28,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
+import io.legado.features.api.manga.TranslationPageStatus
 
 internal enum class MangaTranslationStatus {
     TRANSLATING, LOADING, PARTIAL, FAILED,
 }
+
+internal enum class MangaTranslatedImageState { LOADING, READY, FAILED }
+
+internal fun mangaTranslationStatus(
+    visible: Boolean,
+    resolving: Boolean,
+    translating: Boolean,
+    image: MangaTranslatedImageState?,
+    showLoading: Boolean,
+    failed: Boolean,
+    result: TranslationPageStatus?,
+): MangaTranslationStatus? = when {
+    !visible -> null
+    resolving && translating -> MangaTranslationStatus.TRANSLATING
+    resolving || image == MangaTranslatedImageState.LOADING ->
+        MangaTranslationStatus.LOADING.takeIf { showLoading }
+    failed || image == MangaTranslatedImageState.FAILED -> MangaTranslationStatus.FAILED
+    image == MangaTranslatedImageState.READY && result == TranslationPageStatus.PARTIAL ->
+        MangaTranslationStatus.PARTIAL
+    else -> null
+}
+
+internal fun mangaTranslationChipBottomInset(itemOffset: Int, itemSize: Int, viewportEnd: Int): Int =
+    (itemOffset + itemSize - viewportEnd).coerceIn(0, itemSize)
 
 /** Compact overlay with its own contrast, independent of light/dark manga artwork. */
 @Composable

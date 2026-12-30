@@ -3,22 +3,75 @@ package io.legado.app.ui.book.manga
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import io.legado.app.data.entities.Book
+import io.legado.app.integration.manga.NgMangaReaderBridge
+import io.legado.app.integration.manga.NgMangaTranslationDisplay
 import io.legado.app.ui.book.manga.config.MangaFooterConfig
 import io.legado.app.ui.book.manga.config.MangaFooterContent
 import io.legado.app.ui.book.manga.config.MangaReadingStyle
 import io.legado.app.ui.book.manga.entities.MangaPage
+import io.legado.features.api.manga.TranslationPageStatus
 import org.junit.Assert.*
 import org.junit.Test
 
 class MangaReaderContractTest {
-    @Test fun preloadStartsForwardAfterChapterJumpAndRespectsSubsequentDirection() {
+    @Test fun translationProgressDistinguishesActualWorkFromCachedImageDecoding() {
+        assertEquals(MangaTranslationStatus.TRANSLATING, mangaTranslationStatus(
+            visible = true, resolving = true, translating = true, image = null,
+            showLoading = false, failed = false, result = null,
+        ))
+        for (showLoading in listOf(false, true)) {
+            assertEquals(MangaTranslationStatus.LOADING.takeIf { showLoading }, mangaTranslationStatus(
+                visible = true, resolving = false, translating = false, image = MangaTranslatedImageState.LOADING,
+                showLoading = showLoading, failed = false, result = TranslationPageStatus.COMPLETE,
+            ))
+        }
+    }
+
+    @Test fun translationOnlyOffersSupplementAfterThePartialImageIsReady() {
+        fun status(image: MangaTranslatedImageState, visible: Boolean = true, result: TranslationPageStatus = TranslationPageStatus.PARTIAL) =
+            mangaTranslationStatus(visible, resolving = false, translating = false, image = image,
+                showLoading = true, failed = false, result = result)
+
+        assertEquals(MangaTranslationStatus.LOADING, status(MangaTranslatedImageState.LOADING))
+        assertEquals(MangaTranslationStatus.PARTIAL, status(MangaTranslatedImageState.READY))
+        assertEquals(MangaTranslationStatus.FAILED, status(MangaTranslatedImageState.FAILED))
+        assertNull(status(MangaTranslatedImageState.READY, result = TranslationPageStatus.COMPLETE))
+        assertNull(status(MangaTranslatedImageState.READY, result = TranslationPageStatus.NO_TEXT))
+        assertNull(status(MangaTranslatedImageState.READY, visible = false))
+        assertEquals(MangaTranslationStatus.FAILED, mangaTranslationStatus(
+            visible = true, resolving = false, translating = false, image = null,
+            showLoading = false, failed = true, result = null,
+        ))
+    }
+
+    @Test fun translationBadgeStaysInsideTheVisiblePartOfALongPage() {
+        assertEquals(1600, mangaTranslationChipBottomInset(itemOffset = 0, itemSize = 2400, viewportEnd = 800))
+        assertEquals(700, mangaTranslationChipBottomInset(itemOffset = -900, itemSize = 2400, viewportEnd = 800))
+        assertEquals(0, mangaTranslationChipBottomInset(itemOffset = -1800, itemSize = 2400, viewportEnd = 800))
+        assertEquals(0, mangaTranslationChipBottomInset(itemOffset = 20, itemSize = 300, viewportEnd = 800))
+    }
+
+    @Test fun translationRetryOnlyForcesOneRequestPerExplicitTap() {
+        val display = NgMangaTranslationDisplay()
+        assertFalse(display.takeRetry(display.revision))
+        repeat(2) {
+            display.retry()
+            assertTrue(display.takeRetry(display.revision))
+            assertFalse(display.takeRetry(display.revision))
+        }
+    }
+
+    @Test fun preloadRespectsNavigationDirectionAndBudget() {
         val pages = List(6) { i ->
             MangaPage(chapterIndex = i / 3, chapterSize = 2, mImageUrl = "image-$i", index = i % 3)
         }
-        assertEquals(listOf("image-4", "image-5"), mangaPreloadUrls(pages, 3, 10, null).toList())
-        assertEquals(listOf("image-2", "image-1"), mangaPreloadUrls(pages, 3, 2, 4).toList())
-        assertEquals(listOf("image-4"), mangaPreloadUrls(pages, 3, 1, 2).toList())
-        assertTrue(mangaPreloadUrls(pages, 3, 0, null).isEmpty())
+        fun preload(forward: Boolean, count: Int) =
+            NgMangaReaderBridge.prefetch(pages, visible = 3, forward = forward, count = count).network.map { it.resource }
+
+        assertEquals(listOf("image-4", "image-5"), preload(forward = true, count = 10))
+        assertEquals(listOf("image-2", "image-1"), preload(forward = false, count = 2))
+        assertEquals(listOf("image-4"), preload(forward = true, count = 1))
+        assertTrue(preload(forward = true, count = 0).isEmpty())
     }
 
     @Test fun directionChangesPhysicalCornersWithoutChangingMenuOrDisablingItsEntry() {

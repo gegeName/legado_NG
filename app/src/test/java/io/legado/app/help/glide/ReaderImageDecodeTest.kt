@@ -105,13 +105,17 @@ class ReaderImageDecodeTest {
     }
 
     private data class Result(val w:Int,val h:Int,val bytes:Int)
-    private fun loadRaster(file: File,budget: ReaderBitmapBudget,width:Int,height:Int,style: Transformation<Bitmap>?=null): Result {
+    private fun loadRaster(file: File,budget: ReaderBitmapBudget?,width:Int,height:Int,style: Transformation<Bitmap>?=null): Result {
         val executor=Executors.newSingleThreadExecutor()
         return try {
             executor.submit<Result> {
                 val manager=Glide.with(app.applicationContext)
-                val target=manager.load(file).skipMemoryCache(true).diskCacheStrategy(DiskCacheStrategy.NONE)
-                    .withReaderDecodeBudget(budget,width,height,style).submit()
+                val request=manager.load(file).skipMemoryCache(true).diskCacheStrategy(DiskCacheStrategy.NONE)
+                val target = if (budget == null) {
+                    request.withMangaReaderDecodeBudget(app, width, height, style).submit()
+                } else {
+                    request.withReaderDecodeBudget(budget, width, height, style).submit()
+                }
                 try {
                     val drawable=target.get(20,TimeUnit.SECONDS) as BitmapDrawable
                     val bitmap=drawable.bitmap
@@ -173,6 +177,17 @@ class ReaderImageDecodeTest {
             assertTrue(budget.allows(rendered.width,rendered.height))
             assertTrue(abs(rendered.width.toDouble()/rendered.height-1080.0/24000)<0.002)
         } finally { rendered.recycle() }
+    }
+
+    @Test fun translatedLongStripKeepsTheFilteredReaderBudget() {
+        app.injectAsAppCtx()
+        val file = png("translated-strip.png", 1080, 24000)
+        val budget = ReaderBitmapBudget.forContext(app, ReaderBitmapBudget.Use.FILTERED_MANGA)
+        val translated = loadRaster(file, null, 1116, budget.maxEdge, GrayscaleTransformation())
+        val original = loadRaster(file, budget, 1116, budget.maxEdge, GrayscaleTransformation())
+        assertEquals(original, translated)
+        assertTrue(budget.allows(translated.w, translated.h))
+        assertTrue(translated.bytes <= budget.maxPixels * 4)
     }
 
     @Test fun colorTransformsRetainDecodedGeometryAndBottomRightPixel() {
